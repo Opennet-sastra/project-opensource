@@ -34,3 +34,6 @@ public/build/
 
 # Local tool output
 *_output.txt
+
+# Local conversation notes
+docs/brainstrom.md
