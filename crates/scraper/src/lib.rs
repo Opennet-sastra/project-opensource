@@ -1,7 +1,5 @@
-//! Scraper layer for public SASTRA pages and authenticated portal sources.
+//! Scraper for the public SASTRA website (no login). The authenticated portal is `swi-portal`.
 
-pub mod portal;
 pub mod public;
 
-pub use portal::student::*;
 pub use public::SastraPublicSource;

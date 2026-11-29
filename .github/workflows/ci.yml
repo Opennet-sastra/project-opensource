@@ -14,9 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The Dioxus `app` crate is the demo UI and moves to the distribution
-  # repository; CI covers the core library crates.
-  CORE: --workspace --exclude app
+  CORE: --workspace
 
 jobs:
   check:

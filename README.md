@@ -8,35 +8,24 @@ Alpha / MVP — core architecture and login/portal scrapers established across a
 
 ## Architecture
 
-The project strictly follows a layered dependency architecture:
+Open-source Rust crates, no backend: everything runs on the user's machine.
 
 ```
-[app (UI)]
-   │     ╲
-   ▼      ▼
-[storage] ◄── [sync]
-   │          ╱  │  ╲
-   │  ┌──────┘   │   └──────┐
-   ▼  ▼          ▼          ▼
-[domain]     [scraper]  [captcha]
+swi-portal ──► swi-core        (authenticated student portal)
+scraper ─────► domain          (public sastra.edu site)
+captcha                        (local OCR, used as a CaptchaSolver)
 ```
 
-- **`domain`**: Core domain types, traits, and error definitions. No I/O or heavy dependencies.
-- **`scraper`**: Network client and HTML parsing for portal endpoints. Depends on `domain` only.
-- **`captcha`**: OCR solving and captcha image handling.
-- **`storage`**: Thread-safe in-memory session and cached data store. Depends on `domain` only.
-- **`sync`**: Coordinator wiring scraper, captcha, and storage into a unified service.
-- **`app`**: Cross-platform Dioxus frontend. Depends only on `storage` and `sync`.
+- **`swi-core`**: shared types, errors, `FetchResult`, `Session`, and the `HttpClient` / `CaptchaSolver` traits. No networking.
+- **`swi-portal`**: read-only client for the SWI student portal (login, session, logout; page modules to come). See `docs/scraper-roadmap.md`.
+- **`captcha`**: local OCR that solves the portal captcha image.
+- **`scraper`**: scraper for the public SASTRA website (calendar, curriculum, faculty, banner).
+- **`domain`**: data types for the public-site scraper.
 
 ## How to Build
 
-### Prerequisites
-- Pinned Rust stable toolchain (`rust-toolchain.toml`)
-- Dioxus CLI (`dx`) for Android packaging
-- Android NDK (r26 or r27)
-
 ### Commands
 - Check all crates: `cargo check --workspace`
-- Lint: `cargo clippy --workspace`
+- Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Test: `cargo test --workspace`
-- Build Android APK: `cd crates/app && dx build --android` (or `just apk`)
+- Manual portal login check: `SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example login`

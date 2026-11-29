@@ -11,7 +11,6 @@ workspace = true
 domain = { workspace = true }
 reqwest = { workspace = true }
 regex = { workspace = true }
-base64 = { workspace = true }
 log = { workspace = true }
 html_scraper = { workspace = true }
 tokio = { version = ">=1.45", features = ["rt", "macros"] }
