@@ -53,7 +53,7 @@ pub async fn scrape_academic_calendar(client: &Client) -> Result<Vec<CalendarEnt
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 /// Collect `(label, absolute_url)` pairs for calendar PDF links.
-fn collect_calendar_pdfs(document: &Html) -> Vec<(String, String)> {
+pub(crate) fn collect_calendar_pdfs(document: &Html) -> Vec<(String, String)> {
     let Ok(link_sel) = Selector::parse("a[href$='.pdf'], a[href*='calendar'], a[href*='Calendar']")
     else {
         return Vec::new();
@@ -77,7 +77,7 @@ fn collect_calendar_pdfs(document: &Html) -> Vec<(String, String)> {
 }
 
 /// Parse an embedded `<table>` where rows have event name + date range columns.
-fn parse_calendar_table(document: &Html) -> Vec<CalendarEntry> {
+pub(crate) fn parse_calendar_table(document: &Html) -> Vec<CalendarEntry> {
     let Ok(row_sel) = Selector::parse("table tr") else {
         return Vec::new();
     };
@@ -94,24 +94,31 @@ fn parse_calendar_table(document: &Html) -> Vec<CalendarEntry> {
             .filter(|s| !s.is_empty())
             .collect();
 
-        // Expect at least two columns: event and date.
-        if cells.len() < 2 {
+        // Skip header rows ("S.No | Event | Date").
+        let Some(first) = cells.first().map(|c| c.to_lowercase()) else {
             continue;
-        }
-
-        let event = cells[0].clone();
-        // Skip pure header rows.
-        if event.to_lowercase().contains("event") && event.to_lowercase().contains("date") {
-            continue;
-        }
-        if event.to_lowercase() == "s.no"
-            || event.to_lowercase() == "sl.no"
-            || event.to_lowercase() == "#"
+        };
+        if matches!(first.as_str(), "s.no" | "sl.no" | "s. no" | "#")
+            || (first.contains("event") && first.contains("date"))
         {
             continue;
         }
 
-        let date_range = cells.get(1).cloned().unwrap_or_default();
+        // Drop a leading serial-number column ("1", "2.") when present.
+        let is_serial = |c: &str| {
+            let c = c.trim_end_matches('.');
+            !c.is_empty() && c.chars().all(|ch| ch.is_ascii_digit())
+        };
+        let cols = match cells.split_first() {
+            Some((head, rest)) if is_serial(head) => rest,
+            _ => &cells[..],
+        };
+
+        // Expect at least two columns: event and date.
+        let [event, date_range, ..] = cols else {
+            continue;
+        };
+        let (event, date_range) = (event.clone(), date_range.clone());
 
         // Check for an inline PDF link in this row.
         let pdf_url = row.select(&link_sel).find_map(|a| {

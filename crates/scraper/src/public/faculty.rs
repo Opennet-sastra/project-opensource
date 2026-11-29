@@ -107,7 +107,16 @@ pub async fn scrape_school_faculty(
 ) -> Result<Vec<FacultyMember>, DomainError> {
     let html = fetch_page(client, school_url).await?;
     let document = Html::parse_document(&html);
+    Ok(extract_faculty_from_document(&document, school_url))
+}
 
+/// Extract faculty members from a parsed school staff-profile page.
+///
+/// Tries a series of card selectors and falls back to table-based extraction.
+pub(crate) fn extract_faculty_from_document(
+    document: &Html,
+    school_url: &str,
+) -> Vec<FacultyMember> {
     let mut members: Vec<FacultyMember> = Vec::new();
 
     // Faculty cards are typically `<div class="faculty-card">` or `<li>` or `<tr>`.
@@ -217,10 +226,10 @@ pub async fn scrape_school_faculty(
 
     // If nothing found with structural selectors, do a table-based extraction.
     if members.is_empty() {
-        members = table_fallback_faculty(&document, school_url);
+        members = table_fallback_faculty(document, school_url);
     }
 
-    Ok(members)
+    members
 }
 
 /// Layer 3 (lazy): fetch and parse an individual faculty member's profile page.

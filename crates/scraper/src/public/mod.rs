@@ -11,6 +11,9 @@ pub mod calendar;
 pub mod curriculum;
 pub mod faculty;
 
+#[cfg(test)]
+mod tests;
+
 use domain::{DomainError, PublicData, PublicSource};
 use reqwest::{
     header::{HeaderMap, HeaderValue},
