@@ -36,3 +36,10 @@ regex = { version = "=1.13.2" }
 base64 = { version = "=0.22.1" }
 # HTML scraper — aliased to avoid name collision with our `scraper` workspace member
 html_scraper = { package = "scraper", version = "0.22" }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
