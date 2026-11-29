@@ -33,6 +33,8 @@ Opennet SASTRA is split into two parts:
 
 ## Phase 2: finish the core
 
+Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
+
 ### Networking
 - [ ] **Public-site TLS** *(assigned)*. `www.sastra.edu` only negotiates
       legacy TLS 1.2 suites (RSA key exchange, or ECDHE with CBC), which
