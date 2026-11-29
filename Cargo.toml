@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/domain",
+    "crates/swi-core",
+    "crates/swi-portal",
     "crates/scraper",
     "crates/captcha",
     "crates/storage",
