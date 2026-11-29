@@ -4,7 +4,7 @@
 //! - [`PortalData`]  — authenticated student portal (webstream.sastra.edu)
 //! - [`PublicData`]  — public SASTRA website (sastra.edu), no login required
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DomainError {
     Network(String),
     Auth(String),
