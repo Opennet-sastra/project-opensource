@@ -27,15 +27,35 @@ impl std::fmt::Display for DomainError {
 
 impl std::error::Error for DomainError {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Credentials {
     pub reg_number: String,
     pub password: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+/// Redacts the password so credentials never leak into logs.
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials")
+            .field("reg_number", &self.reg_number)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+/// An authenticated portal session (the `JSESSIONID` cookie).
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Session {
     pub id: String,
+}
+
+/// Redacts the session cookie: it grants full access to the student's account.
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -252,4 +272,24 @@ pub trait PublicSource: Send + Sync {
     fn fetch_public_data(
         &self,
     ) -> impl std::future::Future<Output = Result<PublicData, DomainError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_output_redacts_secrets() {
+        let creds = Credentials {
+            reg_number: "123456789".into(),
+            password: "hunter2".into(),
+        };
+        let session = Session {
+            id: "ABCDEF0123".into(),
+        };
+        let out = format!("{creds:?} {session:?}");
+        assert!(out.contains("123456789"));
+        assert!(!out.contains("hunter2"));
+        assert!(!out.contains("ABCDEF0123"));
+    }
 }
