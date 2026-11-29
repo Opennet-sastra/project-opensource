@@ -1,15 +1,17 @@
-//! Sync coordinator: wires concrete `scraper::SastraPortalSource` into `storage`.
+//! Sync coordinator: wires concrete `scraper::SastraPortalSource` and
+//! `scraper::SastraPublicSource` into `storage`.
 //! Depends on `domain`, `scraper`, `storage`, and `captcha`.
 
+pub use captcha::OcrDebugResult;
 pub use domain::*;
-use scraper::SastraPortalSource;
+use scraper::{SastraPortalSource, SastraPublicSource};
 use storage::Storage;
 
 #[derive(Clone)]
 pub struct SyncService {
     storage: Storage,
     source: SastraPortalSource,
-    ocr_endpoint: String,
+    public_source: SastraPublicSource,
 }
 
 impl Default for SyncService {
@@ -23,7 +25,7 @@ impl SyncService {
         Self {
             storage,
             source: SastraPortalSource::new(),
-            ocr_endpoint: "http://localhost:8000/solve".to_string(),
+            public_source: SastraPublicSource::new(),
         }
     }
 
@@ -31,7 +33,7 @@ impl SyncService {
         Self {
             storage,
             source,
-            ocr_endpoint: "http://localhost:8000/solve".to_string(),
+            public_source: SastraPublicSource::new(),
         }
     }
 
@@ -39,12 +41,20 @@ impl SyncService {
         &self.storage
     }
 
+    // ── Authenticated portal ──────────────────────────────────────────────────
+
     pub async fn fetch_captcha(&self) -> Result<CaptchaChallenge, String> {
         self.source.fetch_captcha().await.map_err(|e| e.to_string())
     }
 
-    pub async fn try_solve_captcha(&self, data_uri: &str) -> Option<String> {
-        captcha::try_solve_ocr(data_uri, &self.ocr_endpoint).await
+    /// Solve a captcha on-device with the bundled OCR model.
+    pub fn try_solve_captcha(&self, data_uri: &str) -> Option<String> {
+        captcha::solve_local_ocr(data_uri)
+    }
+
+    /// Like [`Self::try_solve_captcha`], but also returns diagnostic details.
+    pub fn try_solve_captcha_debug(&self, data_uri: &str) -> OcrDebugResult {
+        captcha::solve_local_ocr_debug(data_uri)
     }
 
     pub async fn login_and_sync(
@@ -87,5 +97,28 @@ impl SyncService {
         self.storage.set_portal_data(data);
 
         Ok(())
+    }
+
+    // ── Public website data ───────────────────────────────────────────────────
+
+    /// Scrape all public SASTRA website data and store it.
+    ///
+    /// This is **network-heavy** (dozens of pages). Call it once on startup
+    /// and then periodically in a background task.
+    pub async fn refresh_public(&self) -> Result<(), String> {
+        let data = self
+            .public_source
+            .fetch_public_data()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        self.storage.set_public_data(data);
+        Ok(())
+    }
+
+    /// Return the last cached public data snapshot (empty on first run before
+    /// [`refresh_public`] completes).
+    pub fn get_public_data(&self) -> PublicData {
+        self.storage.get_public_data()
     }
 }

@@ -13,14 +13,24 @@ local.properties
 
 # IDE & Editor
 .idea/
+.claude/
+.cursor/
 .vscode/
+.github/skills
+.github/copilot-instructions.md
 *.iml
 *.swp
 *.swo
 *~
 .DS_Store
 Thumbs.db
+CLAUDE.md
+AGENTS.md
+.gortex/
 
 # Dioxus & Web
 dist/
 public/build/
+
+# Local tool output
+*_output.txt
