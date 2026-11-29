@@ -27,8 +27,9 @@ pub enum Error {
     /// The session cookie is no longer accepted; log in again.
     #[error("session expired")]
     SessionExpired,
-    /// The register number or password was rejected. Never retried automatically.
-    #[error("invalid register number or password")]
+    /// The portal rejected the login. It uses this same message for a wrong captcha, so it may
+    /// mean the captcha answer was wrong rather than the password.
+    #[error("login rejected: invalid register number or password (or wrong captcha)")]
     InvalidCredentials,
     /// The captcha answer was rejected.
     #[error("wrong captcha")]

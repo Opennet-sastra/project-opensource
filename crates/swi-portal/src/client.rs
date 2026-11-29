@@ -27,8 +27,10 @@ impl PortalClient {
 
     /// Log in with a register number, password and captcha solver.
     ///
-    /// Wrong captcha answers are retried up to [`ClientConfig::captcha_attempts`] times with a
-    /// fresh captcha. A rejected register number or password is **never** retried.
+    /// Makes at most [`ClientConfig::captcha_attempts`] submissions (default 1), each with a
+    /// fresh captcha. The portal does not distinguish a wrong captcha from a wrong password, so
+    /// a rejection is reported as `Error::InvalidCredentials` and retried only if that budget
+    /// was raised.
     pub async fn login(
         &self,
         credentials: &Credentials,

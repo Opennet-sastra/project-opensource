@@ -35,7 +35,11 @@ pub struct ClientConfig {
     pub user_agent: String,
     /// Retry rules for read-only requests.
     pub retry: RetryPolicy,
-    /// How many captcha answers one login call may try before giving up.
+    /// How many login submissions one call may make before giving up (default 1).
+    ///
+    /// The portal reports a wrong captcha as "Invalid Register Number or Password", so a rejected
+    /// attempt cannot be blamed on either. Every extra attempt may count toward an account
+    /// lockout (rule unknown), so raise this only if your solver is unreliable and tell the user.
     pub captcha_attempts: u32,
     /// Re-login automatically when the session expires. Off by default; needs stored credentials.
     pub auto_relogin: bool,
@@ -53,7 +57,7 @@ impl Default for ClientConfig {
                 env!("CARGO_PKG_VERSION")
             ),
             retry: RetryPolicy::default(),
-            captcha_attempts: 3,
+            captcha_attempts: 1,
             auto_relogin: false,
         }
     }

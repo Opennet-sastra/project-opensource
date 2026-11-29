@@ -161,7 +161,7 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | # | Phase | Status | PR | Notes |
 |---|---|---|---|---|
 | 0 | Foundations | done | | `swi-core` crate; decisions in section 9 |
-| 1 | Auth and session | built, live login pending | | `swi-portal` auth; verified against portal with fake credentials only; real login + logout run pending |
+| 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
 | 2 | Engine and helpers | not started | | |
 | 3 | Student Profile | not started | | |
 | 4 | Courses | not started | | |
@@ -202,17 +202,18 @@ open questions handed to later phases.
 - Session = the cookie jar (`JSESSIONID`); expiry is served as the login page with HTTP 200 -> `SessionExpired` via `is_login_page`.
 - Retry budget: wrong captcha retried up to 3 times with a fresh captcha; bad register number/password is never retried (lockout rule unknown).
 
-**Still to confirm with the real account**
-- Success redirect target and status; whether `usermanager/home.jsp` is the right liveness page.
-- Exact wrong-captcha message (code assumes "verification code"/"captcha" in the msg-box; old code used "Invalid Verification Code").
-- Whether credentials are checked before the captcha (a bad password plus a wrong OCR answer returned the credentials message).
-- Session lifetime and concurrent-session behaviour; lockout after repeated bad passwords; logout endpoint.
-- Whether the honest `swi-portal/0.1` User-Agent is accepted (it was, for login page, captcha and failed login).
-
+**Live verification with a real account (2026-11-29) and corrections**
+- Success: POST returns `302` with `Location: usermanager/home.jsp`; that page is `200` (~34 KB, title "Student Home Page"). Liveness page is `usermanager/home.jsp`.
+- **Logout is `usermanager/Logout.jsp`** (`302` to `/sastrapwi`). `Logout.jsp` at the root is a 404. Logout is idempotent: a dead session also gets the `302`.
+- **A dead or missing session gets an empty HTTP 404** on protected pages, not a redirect or login form. Expiry detection = empty 404 or login form. **Phase 2 engine must apply this rule to every page.** (Earlier draft only looked for the login form and treated 404 as success; fixed.)
+- **Wrong captcha is reported as "Invalid Register Number or Password"** even with the correct password, so the portal gives no way to tell a wrong captcha from a wrong password. `captcha_attempts` therefore defaults to **1**; raising it retries on that ambiguous rejection and may count toward lockout. `InvalidCredentials` documents the ambiguity.
+- Concurrent sessions for one account: both stay alive. A serialized/restored `Session` works. A made-up cookie gives `SessionExpired`. A solver returning `Cancelled` aborts the login with `Cancelled`. Honest `swi-portal/0.1` User-Agent is accepted.
+- Session lifetime and the lockout threshold were not tested (deliberately: no repeated bad-password attempts on a real account). Treat lockout as unknown; keep the default budget at 1.
+- Visiting the portal root (`/sastrapwi/`) with a live cookie showed the login page, and a later protected request failed; avoid touching the root while holding a session.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 
-- Session lifetime, concurrent sessions, lockout rule, exact wrong-captcha message [1, pending live run]
+- Session lifetime and account lockout threshold (untested on purpose) [1]
 - Fetch granularity and duplicate-request handling (G54) [2]
 - Whether any page needs a selection first, uses JSON, or paginates [each page phase]
 - Licence, university-policy disclaimer, release channel [15]

@@ -21,6 +21,8 @@ use swi_core::{
 
 const PNG_MAGIC: &[u8] = b"\x89PNG";
 const CAPTCHA_FETCH_TRIES: u32 = 4;
+/// Logout page (redirects to the portal root when it ends a live session).
+pub(crate) const LOGOUT_PATH: &str = "usermanager/Logout.jsp";
 /// Page used to confirm a session is alive.
 pub(crate) const HOME_PATH: &str = "usermanager/home.jsp";
 
@@ -28,7 +30,7 @@ fn blank_session() -> Session {
     Session::new(BTreeMap::new(), chrono::Utc::now().with_timezone(&ist()))
 }
 
-/// Run the full login, retrying only wrong-captcha answers (up to `captcha_attempts`).
+/// Run the full login, retrying rejected attempts only up to `captcha_attempts` (default 1).
 pub(crate) async fn login(
     transport: &Transport,
     creds: &Credentials,
@@ -41,8 +43,11 @@ pub(crate) async fn login(
         let answer = solver.solve(&image, attempt).await?;
         match submit(transport, creds, &answer, &mut session).await {
             Ok(()) => return Ok(finish(session)),
-            Err(Error::WrongCaptcha) if attempt < attempts => {
-                log::info!("captcha rejected (attempt {attempt}/{attempts}), trying again");
+            // The portal answers a wrong captcha with the same "Invalid Register Number or
+            // Password" message as a wrong password, so both are retried only when the caller
+            // raised `captcha_attempts` above its default of 1.
+            Err(Error::WrongCaptcha | Error::InvalidCredentials) if attempt < attempts => {
+                log::info!("login rejected (attempt {attempt}/{attempts}), trying a fresh captcha");
             }
             Err(e) => return Err(e),
         }
@@ -94,13 +99,13 @@ async fn submit(
         301 | 302 | 303 | 307 | 308 => {
             let target = response.header("location").unwrap_or(HOME_PATH).to_owned();
             let landed = transport.get(&target, session).await?;
-            if is_login_page(&landed.text()) {
-                return Err(Error::LayoutChanged {
+            match ensure_logged_in(&landed) {
+                Ok(()) => Ok(()),
+                Err(_) => Err(Error::LayoutChanged {
                     page: "login".into(),
-                    detail: "redirected back to the login page".into(),
-                });
+                    detail: "landing page after login did not load as a logged-in page".into(),
+                }),
             }
-            Ok(())
         }
         200 => Err(classify_login_failure(&response.text())),
         status if status >= 500 => Err(Error::PortalDown {
@@ -120,9 +125,13 @@ pub(crate) async fn check_session(transport: &Transport, session: &Session) -> R
     ensure_logged_in(&response)
 }
 
-/// Fail with [`Error::SessionExpired`] when a response is really the login page.
+/// Fail with [`Error::SessionExpired`] when a response shows the session is not accepted.
+///
+/// Observed on the live portal: a dead or missing session gets an **empty HTTP 404** for
+/// protected pages (not a redirect or the login form). The login form is also treated as expiry.
 pub(crate) fn ensure_logged_in(response: &HttpResponse) -> Result<()> {
-    if is_login_page(&response.text()) {
+    let empty_404 = response.status == 404 && response.body.is_empty();
+    if empty_404 || is_login_page(&response.text()) {
         Err(Error::SessionExpired)
     } else {
         Ok(())
@@ -132,6 +141,51 @@ pub(crate) fn ensure_logged_in(response: &HttpResponse) -> Result<()> {
 /// End the session on the server. The only session action the crate performs besides login.
 pub(crate) async fn logout(transport: &Transport, session: &Session) -> Result<()> {
     let mut working = session.clone();
-    transport.get("Logout.jsp", &mut working).await?;
-    Ok(())
+    let response = transport.get(LOGOUT_PATH, &mut working).await?;
+    // A live session is answered with a redirect to the portal root; an empty 404 means it was
+    // already dead.
+    match response.status {
+        302 | 200 => Ok(()),
+        404 => Err(Error::SessionExpired),
+        status => Err(Error::PortalDown {
+            status: Some(status),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(status: u16, body: &str) -> HttpResponse {
+        HttpResponse {
+            status,
+            headers: Vec::new(),
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn empty_404_means_expired_session() {
+        assert_eq!(
+            ensure_logged_in(&response(404, "")),
+            Err(Error::SessionExpired)
+        );
+    }
+
+    #[test]
+    fn login_form_means_expired_session() {
+        assert_eq!(
+            ensure_logged_in(&response(200, "<form id=\"frmLogin\">")),
+            Err(Error::SessionExpired)
+        );
+    }
+
+    #[test]
+    fn real_page_is_logged_in() {
+        assert_eq!(
+            ensure_logged_in(&response(200, "<html>Student Home</html>")),
+            Ok(())
+        );
+    }
 }
