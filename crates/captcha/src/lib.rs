@@ -45,13 +45,13 @@ fn get_session() -> Result<&'static Mutex<Session>, String> {
     SESSION
         .get_or_init(|| {
             let start = Instant::now();
-            println!("[OCR] Initializing ddddocr session …");
+            log::debug!("Initializing ddddocr session …");
             let env = ort::init().build().map_err(|e| format!("ort env: {e}"))?;
             let sess = Session::builder(&env)
                 .map_err(|e| format!("ort builder: {e}"))?
                 .commit_from_memory(MODEL_BYTES)
                 .map_err(|e| format!("ort load model: {e}"))?;
-            println!("[OCR] Session ready in {:?}", start.elapsed());
+            log::debug!("Session ready in {:?}", start.elapsed());
             Ok(Mutex::new(sess))
         })
         .as_ref()
@@ -134,12 +134,12 @@ pub fn ctc_decode(logits: &[f32], seq_len: usize, num_classes: usize) -> String 
 /// Solve raw image bytes (PNG or JPEG). Returns text + debug info.
 pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
     let start = Instant::now();
-    println!("[OCR] Running inference on {} bytes", image_bytes.len());
+    log::debug!("Running inference on {} bytes", image_bytes.len());
 
     let sess_mutex = match get_session() {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("[OCR] session error: {e}");
+            log::warn!("session error: {e}");
             return OcrDebugResult {
                 text: None,
                 debug_info: e,
@@ -151,14 +151,14 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
     let (array, width) = match preprocess(image_bytes) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[OCR] preprocess: {e}");
+            log::warn!("preprocess: {e}");
             return OcrDebugResult {
                 text: None,
                 debug_info: e,
             };
         }
     };
-    println!("[OCR] Input tensor [1, 1, 64, {width}]");
+    log::debug!("Input tensor [1, 1, 64, {width}]");
 
     // Build ort Tensor from ndarray
     let flat: Vec<f32> = array.into_raw_vec_and_offset().0;
@@ -166,7 +166,7 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
         Ok(t) => t,
         Err(e) => {
             let msg = format!("tensor build: {e}");
-            eprintln!("[OCR] {msg}");
+            log::warn!("{msg}");
             return OcrDebugResult {
                 text: None,
                 debug_info: msg,
@@ -179,7 +179,7 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
         Ok(s) => s,
         Err(e) => {
             let msg = format!("session lock: {e}");
-            eprintln!("[OCR] {msg}");
+            log::warn!("{msg}");
             return OcrDebugResult {
                 text: None,
                 debug_info: msg,
@@ -190,7 +190,7 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
         Ok(o) => o,
         Err(e) => {
             let msg = format!("inference: {e}");
-            eprintln!("[OCR] {msg}");
+            log::warn!("{msg}");
             return OcrDebugResult {
                 text: None,
                 debug_info: msg,
@@ -203,7 +203,7 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
         Ok(t) => t,
         Err(e) => {
             let msg = format!("output extract: {e}");
-            eprintln!("[OCR] {msg}");
+            log::warn!("{msg}");
             return OcrDebugResult {
                 text: None,
                 debug_info: msg,
@@ -220,14 +220,14 @@ pub fn solve_captcha_bytes_debug(image_bytes: &[u8]) -> OcrDebugResult {
     if text.is_empty() {
         let msg =
             format!("ddddocr: no chars decoded (seq={seq_len}, cls={num_classes}, {elapsed:?})");
-        println!("[OCR] {msg}");
+        log::debug!("{msg}");
         OcrDebugResult {
             text: None,
             debug_info: msg,
         }
     } else {
         let msg = format!("ddddocr → {text:?} (seq={seq_len}, {elapsed:?})");
-        println!("[OCR] {msg}");
+        log::debug!("{msg}");
         OcrDebugResult {
             text: Some(text),
             debug_info: msg,
@@ -247,7 +247,7 @@ pub fn solve_local_ocr_debug(data_uri: &str) -> OcrDebugResult {
         solve_captcha_bytes_debug(&bytes)
     } else {
         let msg = format!("base64 decode failed (len={})", data_uri.len());
-        eprintln!("[OCR] {msg}");
+        log::warn!("{msg}");
         OcrDebugResult {
             text: None,
             debug_info: msg,
