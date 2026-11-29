@@ -17,14 +17,14 @@ pub async fn scrape_homepage_banners(
 ) -> Result<(Vec<BannerItem>, Vec<BannerItem>), DomainError> {
     let html = fetch_page(client, "https://sastra.edu/").await?;
 
-    println!("[NUTS] Homepage HTML received: {} bytes", html.len());
+    log::debug!("Homepage HTML received: {} bytes", html.len());
 
     let document = Html::parse_document(&html);
 
     let (academic_updates, news_events) = extract_homepage_banners(&document);
 
-    println!(
-        "[NUTS] Extracted {} academic updates and {} news events",
+    log::debug!(
+        "Extracted {} academic updates and {} news events",
         academic_updates.len(),
         news_events.len()
     );
@@ -80,8 +80,8 @@ pub(crate) fn extract_homepage_banners(document: &Html) -> (Vec<BannerItem>, Vec
             news_events = items;
         }
 
-        println!(
-            "[NUTS] Section '{}': {} items",
+        log::debug!(
+            "Section '{}': {} items",
             heading,
             if heading.eq_ignore_ascii_case("Academic Updates") {
                 academic_updates.len()
@@ -162,10 +162,7 @@ pub(super) async fn fetch_page(client: &Client, url: &str) -> Result<String, Dom
         .await
         .map_err(|error| DomainError::Network(format!("Read body {url}: {error}")))?;
 
-    println!(
-        "[NUTS] HTTP {status} from {url}, body size: {} bytes",
-        body.len()
-    );
+    log::debug!("HTTP {status} from {url}, body size: {} bytes", body.len());
 
     Ok(body)
 }

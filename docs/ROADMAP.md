@@ -33,6 +33,8 @@ Opennet SASTRA is split into two parts:
 
 ## Phase 2: finish the core
 
+Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
+
 ### Networking
 - [ ] **Public-site TLS** *(assigned)*. `www.sastra.edu` only negotiates
       legacy TLS 1.2 suites (RSA key exchange, or ECDHE with CBC), which
@@ -42,12 +44,13 @@ Opennet SASTRA is split into two parts:
       client only. Verify on Windows, Linux and Android.
 
 ### API quality
-- [ ] Replace `Result<_, String>` in `sync::SyncService` with typed `DomainError`
+- [x] Replace `Result<_, String>` in `sync::SyncService` with typed `DomainError`
 - [ ] Stop hiding failures as empty data: `fetch_portal_data` currently turns
       every scrape error (including an expired session) into empty lists.
       Report a partial result together with per-section errors.
-- [ ] Replace `println!`/`eprintln!` in library crates with the `log` facade,
+- [x] Replace `println!`/`eprintln!` in library crates with the `log` facade,
       so apps decide what gets logged
+- [x] Redact the password and session cookie from `Debug` output
 - [ ] One documented entry point (`SyncService` or a `Client` facade) with
       rustdoc on every public item
 - [ ] Add a headless example (`examples/cli.rs`) that logs in and prints data

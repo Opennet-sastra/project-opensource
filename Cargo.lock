@@ -320,6 +320,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "image",
+ "log",
  "ndarray 0.16.1",
  "ort",
 ]
@@ -4235,6 +4236,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "domain",
+ "log",
  "regex",
  "reqwest",
  "scraper 0.22.0",

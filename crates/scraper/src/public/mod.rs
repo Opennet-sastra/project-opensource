@@ -91,15 +91,15 @@ impl SastraPublicSource {
 
         let (academic_updates, news_events) = match banners_res {
             Ok(data) => {
-                println!(
-                    "[NUTS] Homepage banners: {} academic, {} news",
+                log::debug!(
+                    "Homepage banners: {} academic, {} news",
                     data.0.len(),
                     data.1.len()
                 );
                 data
             }
             Err(e) => {
-                eprintln!("[NUTS] Homepage banner scraping failed: {e}");
+                log::warn!("Homepage banner scraping failed: {e}");
                 (Vec::new(), Vec::new())
             }
         };

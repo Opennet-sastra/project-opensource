@@ -43,8 +43,8 @@ impl SyncService {
 
     // ── Authenticated portal ──────────────────────────────────────────────────
 
-    pub async fn fetch_captcha(&self) -> Result<CaptchaChallenge, String> {
-        self.source.fetch_captcha().await.map_err(|e| e.to_string())
+    pub async fn fetch_captcha(&self) -> Result<CaptchaChallenge, DomainError> {
+        self.source.fetch_captcha().await
     }
 
     /// Solve a captcha on-device with the bundled OCR model.
@@ -62,37 +62,25 @@ impl SyncService {
         creds: &Credentials,
         captcha_code: &str,
         session_id: &str,
-    ) -> Result<(), String> {
-        let session = self
-            .source
-            .login(creds, captcha_code, session_id)
-            .await
-            .map_err(|e| e.to_string())?;
+    ) -> Result<(), DomainError> {
+        let session = self.source.login(creds, captcha_code, session_id).await?;
 
         self.storage.set_session(session.clone());
 
-        let data = self
-            .source
-            .fetch_portal_data(&session)
-            .await
-            .map_err(|e| e.to_string())?;
+        let data = self.source.fetch_portal_data(&session).await?;
 
         self.storage.set_portal_data(data);
 
         Ok(())
     }
 
-    pub async fn refresh(&self) -> Result<(), String> {
+    pub async fn refresh(&self) -> Result<(), DomainError> {
         let session = self
             .storage
             .get_session()
-            .ok_or_else(|| "No active session".to_string())?;
+            .ok_or_else(|| DomainError::Auth("no active session".to_string()))?;
 
-        let data = self
-            .source
-            .fetch_portal_data(&session)
-            .await
-            .map_err(|e| e.to_string())?;
+        let data = self.source.fetch_portal_data(&session).await?;
 
         self.storage.set_portal_data(data);
 
@@ -105,12 +93,8 @@ impl SyncService {
     ///
     /// This is **network-heavy** (dozens of pages). Call it once on startup
     /// and then periodically in a background task.
-    pub async fn refresh_public(&self) -> Result<(), String> {
-        let data = self
-            .public_source
-            .fetch_public_data()
-            .await
-            .map_err(|e| e.to_string())?;
+    pub async fn refresh_public(&self) -> Result<(), DomainError> {
+        let data = self.public_source.fetch_public_data().await?;
 
         self.storage.set_public_data(data);
         Ok(())
