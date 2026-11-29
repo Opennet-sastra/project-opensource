@@ -1,0 +1,83 @@
+# Roadmap
+
+Opennet SASTRA is split into two parts:
+
+1. **Core** (this repository): a UI-agnostic Rust library that logs into the
+   SASTRA student portal, scrapes portal and public-site data, solves the
+   captcha on-device, and caches the results. Anyone can build their own app
+   on top of it.
+2. **Distribution** (separate repository, to be created): our reference app,
+   built on the core with its own UI.
+
+## Principles
+
+- **Client-side only.** No backend servers and no third-party APIs. The app
+  talks only to SASTRA's own sites, and everything else (captcha OCR, parsing,
+  storage) runs on the device.
+- **Secure by default.** TLS certificate verification is always on. Credentials
+  never leave the device except to the official portal.
+- **Fast and small.** Size-optimised release builds and no unnecessary
+  dependencies.
+- **Clean history.** Small, reviewable PRs with conventional commit messages
+  that pass `just check` (fmt, clippy `-D warnings`, tests).
+
+---
+
+## Phase 1: land the current work on `main`
+
+- [x] Rebuild the dev branch as clean commits on top of `main`
+- [x] Remove the HTTP OCR fallback (`localhost:8000`); captcha OCR is on-device only
+- [x] Re-enable TLS certificate verification in the public-site client
+- [x] Wire up the public scraper fixture tests and fix calendar `S.No` parsing
+- [ ] Merge PR `core/initial` → `main`
+
+## Phase 2: finish the core
+
+### Networking
+- [ ] **Public-site TLS** *(assigned)*. `www.sastra.edu` only negotiates
+      legacy TLS 1.2 suites (RSA key exchange, or ECDHE with CBC), which
+      rustls does not support. The portal (`webstream.sastra.edu`) works with
+      rustls. Proposed fix: keep rustls for the portal and use
+      `native-tls` (OpenSSL `vendored` on Linux/Android) for the public-site
+      client only. Verify on Windows, Linux and Android.
+
+### API quality
+- [ ] Replace `Result<_, String>` in `sync::SyncService` with typed `DomainError`
+- [ ] Stop hiding failures as empty data: `fetch_portal_data` currently turns
+      every scrape error (including an expired session) into empty lists.
+      Report a partial result together with per-section errors.
+- [ ] Replace `println!`/`eprintln!` in library crates with the `log` facade,
+      so apps decide what gets logged
+- [ ] One documented entry point (`SyncService` or a `Client` facade) with
+      rustdoc on every public item
+- [ ] Add a headless example (`examples/cli.rs`) that logs in and prints data
+
+### Captcha
+- [ ] Decide how ONNX Runtime ships. `ort` uses `load-dynamic`, so the runtime
+      library must be present on the device at run time. Either bundle it per
+      platform or evaluate a pure-Rust runtime such as `tract`.
+- [ ] Add a captcha accuracy test with a few sample images in `fixtures/`
+
+### Storage
+- [ ] Persist the session and cached data on-device; storage is currently
+      in-memory only. Consider encrypting it at rest.
+
+### Tests & CI
+- [ ] Save sanitised HTML fixtures for every portal page and add parser tests
+      (see `docs/portal-scraper-checklist.md`). Never commit real student data.
+- [ ] GitHub Actions: fmt, clippy `-D warnings`, tests, and
+      `cargo check --target aarch64-linux-android`
+
+### Repository split
+- [ ] Create the core repository with history for `domain`, `scraper`,
+      `captcha`, `storage` and `sync`
+- [ ] Remove the Dioxus `app` crate from core
+- [ ] Tag `v0.1.0`
+
+## Phase 3: distribution app
+
+- [ ] Create the distribution repo and depend on core through a git tag
+- [ ] Move the Dioxus UI over and split `main.rs` (~78 KB) into components and views
+- [ ] Bring back the offline campus map (backup of the old
+      `feature/college-map` branch is kept outside the repo)
+- [ ] Android and desktop release builds
