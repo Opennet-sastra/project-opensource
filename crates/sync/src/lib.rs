@@ -101,7 +101,7 @@ impl SyncService {
     }
 
     /// Return the last cached public data snapshot (empty on first run before
-    /// [`refresh_public`] completes).
+    /// [`Self::refresh_public`] completes).
     pub fn get_public_data(&self) -> PublicData {
         self.storage.get_public_data()
     }
