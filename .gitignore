@@ -28,9 +28,5 @@ CLAUDE.md
 AGENTS.md
 .gortex/
 
-# Dioxus & Web
-dist/
-public/build/
-
 # Local tool output
 *_output.txt

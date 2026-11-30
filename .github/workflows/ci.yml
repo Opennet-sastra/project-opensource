@@ -14,9 +14,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The Dioxus `app` crate is the demo UI and moves to the distribution
-  # repository; CI covers the core library crates.
-  CORE: --workspace --exclude app
 
 jobs:
   check:
@@ -34,7 +31,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: clippy
-        run: cargo clippy $CORE --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: test
-        run: cargo test $CORE
+        run: cargo test --workspace
