@@ -1,26 +1,26 @@
 <div align="center">
 
-# opennet
+# sastrakit
 
-**An open-source Rust library for building SASTRA student apps.**
-It logs in, solves the captcha and scrapes your data entirely on your device.
-Bring your own UI.
+**The open toolkit for SASTRA student apps.**
+Login, on-device captcha solving and portal scraping in one Rust library.
+Your data never leaves your phone. Bring your own UI.
 
-[![CI](https://github.com/Opennet-sastra/project-opensource/actions/workflows/ci.yml/badge.svg)](https://github.com/Opennet-sastra/project-opensource/actions/workflows/ci.yml)
+[![CI](https://github.com/Opennet-sastra/sastrakit/actions/workflows/ci.yml/badge.svg)](https://github.com/Opennet-sastra/sastrakit/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![Status](https://img.shields.io/badge/status-alpha-yellow.svg)
 
-[Quick start](#quick-start) · [Building an app](#building-an-app-on-opennet) · [Architecture](#architecture) · [Roadmap](docs/ROADMAP.md) · [Open tasks](docs/tasks/README.md) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Building an app](#building-an-app-on-sastrakit) · [Architecture](#architecture) · [Roadmap](docs/ROADMAP.md) · [Open tasks](docs/tasks/README.md) · [Contributing](#contributing)
 
 </div>
 
 ---
 
-## Why opennet?
+## Why sastrakit?
 
 Every SASTRA student app ends up re-solving the same problems: logging into
-the portal, solving its captcha, and parsing fragile HTML. opennet solves them
+the portal, solving its captcha, and parsing fragile HTML. sastrakit solves them
 **once**, in a reusable Rust library, so you can focus on your app.
 
 This repository is **only the library**. It has no UI and no UI framework
@@ -33,7 +33,7 @@ dependencies. Apps live in their own repositories and depend on it.
   captcha locally, with no network round-trip.
 - 🧩 **UI-agnostic.** Plain Rust types and async functions. Use them from
   Dioxus, Tauri, Slint, egui, a CLI or a bot. Bindings for Kotlin, Swift and
-  Python are [planned](#using-opennet-from-other-languages).
+  Python are [planned](#using-sastrakit-from-other-languages).
 - ⚡ **Fast and small.** Native code, a size-optimised release profile, and no
   JavaScript runtime.
 - 🛡️ **Secure defaults.** TLS verification is always on, `unsafe` code is
@@ -53,14 +53,14 @@ repository (pin a tag or `rev` once releases exist):
 
 ```toml
 [dependencies]
-sync  = { git = "https://github.com/Opennet-sastra/project-opensource" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+sastrakit = { git = "https://github.com/Opennet-sastra/sastrakit" }
+tokio     = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
 Log in and read your attendance:
 
 ```rust
-use sync::{Credentials, DomainError, SyncService};
+use sastrakit::{Credentials, DomainError, SyncService};
 
 #[tokio::main]
 async fn main() -> Result<(), DomainError> {
@@ -100,9 +100,9 @@ svc.refresh_public().await?;
 let public = svc.get_public_data(); // updates, news, curriculum, faculty, calendar
 ```
 
-## Building an app on opennet
+## Building an app on sastrakit
 
-`sync::SyncService` is the only type your app needs. It re-exports every
+`sastrakit::SyncService` is the only type your app needs. It re-exports every
 data type from `domain` (`PortalData`, `PublicData`, `Credentials`,
 `DomainError`, …), so you don't have to depend on the other crates directly.
 
@@ -132,7 +132,7 @@ Things to know when you build a UI on it:
 - **Storage is in-memory.** Data is lost when your app exits. Persistent
   storage is tracked in [task 05](docs/tasks/05-persistent-storage.md).
 
-## Using opennet from other languages
+## Using sastrakit from other languages
 
 The goal is for apps in any stack to use the same Rust scraper. The plan is to
 add an `ffi` crate to this repository, so bindings are versioned together with
@@ -157,7 +157,7 @@ The workspace has a strict layered design. Arrows point to dependencies:
                 └──────┬───────┘
                        ▼
                 ┌──────────────┐
-                │     sync     │   the single entry point: SyncService
+                │  sastrakit   │   the single entry point: SyncService
                 └──┬────┬────┬─┘
           ┌────────┘    │    └────────┐
           ▼             ▼             ▼
@@ -173,13 +173,16 @@ The workspace has a strict layered design. Arrows point to dependencies:
                  └────────────┘
 ```
 
-| Crate | Responsibility |
+| Package (folder) | Responsibility |
 |---|---|
-| [`domain`](crates/domain) | Data types (`PortalData`, `PublicData`, …), the `PortalSource`/`PublicSource` traits and `DomainError`. No I/O. |
-| [`scraper`](crates/scraper) | HTTP and HTML parsing. `portal::student` handles the authenticated portal; `public` handles the public website. |
-| [`captcha`](crates/captcha) | Embedded ddddocr ONNX model, image preprocessing and CTC decoding. |
-| [`storage`](crates/storage) | Thread-safe store for the session and the latest scraped data. |
-| [`sync`](crates/sync) | `SyncService` wires the pieces together. **Apps depend only on this.** |
+| [`sastrakit-domain`](crates/domain) | Data types (`PortalData`, `PublicData`, …), the `PortalSource`/`PublicSource` traits and `DomainError`. No I/O. |
+| [`sastrakit-scraper`](crates/scraper) | HTTP and HTML parsing. `portal::student` handles the authenticated portal; `public` handles the public website. |
+| [`sastrakit-captcha`](crates/captcha) | Embedded ddddocr ONNX model, image preprocessing and CTC decoding. |
+| [`sastrakit-storage`](crates/storage) | Thread-safe store for the session and the latest scraped data. |
+| [`sastrakit`](crates/sync) | `SyncService` wires the pieces together and re-exports every data type. **Apps depend only on this.** |
+
+Inside the workspace the crates refer to each other by their short names
+(`domain`, `scraper`, …), so the diagram uses those.
 
 The dependency rules are enforced in review (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 `scraper` and `storage` never depend on each other, and only `sync` wires
@@ -192,8 +195,8 @@ concrete sources together.
 toolkit, WebView or NDK is needed.
 
 ```bash
-git clone https://github.com/Opennet-sastra/project-opensource
-cd project-opensource
+git clone https://github.com/Opennet-sastra/sastrakit
+cd sastrakit
 
 # The same gate CI runs
 cargo fmt --all -- --check
@@ -209,7 +212,7 @@ network access and no SASTRA account.
 
 ## Status
 
-opennet is **alpha**. The library works end to end against the student
+sastrakit is **alpha**. The library works end to end against the student
 portal, but the API may still change before `v0.1.0`. Known gaps are tracked as
 assignable tasks. The main ones are:
 
@@ -243,7 +246,7 @@ Please **don't** open a public issue. Follow [SECURITY.md](SECURITY.md).
 
 ## Responsible use
 
-opennet is an independent, community project. It is **not affiliated with,
+sastrakit is an unofficial, independent community project. It is **not affiliated with,
 endorsed by, or supported by SASTRA Deemed University**. It only accesses data
 that you can already see with your own login.
 

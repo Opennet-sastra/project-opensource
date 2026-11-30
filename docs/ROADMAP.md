@@ -1,6 +1,6 @@
 # Roadmap
 
-Opennet SASTRA is split into two parts:
+sastrakit is split into two parts:
 
 1. **Core** (this repository): a UI-agnostic Rust library that logs into the
    SASTRA student portal, scrapes portal and public-site data, solves the
@@ -75,7 +75,7 @@ Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
 ### Repository split
 - [x] Keep this repository as the core and remove the Dioxus `app` crate
       (its history stays in git for the app repository)
-- [ ] Settle crate names before publishing (`scraper`/`sync` are too generic)
+- [x] Rename the project and crates to `sastrakit` / `sastrakit-*`
 - [ ] Tag `v0.1.0` ([task 09](tasks/09-repo-split.md))
 
 ### Bindings for other languages

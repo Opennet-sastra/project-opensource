@@ -12,10 +12,8 @@ started from it without losing authorship.
 ## Part A: release the library (this repository)
 
 1. Make sure CI is green and the README quick-start still compiles.
-2. Decide on crate names before anyone depends on them. `scraper`, `sync`,
-   `storage` and `domain` are too generic for crates.io (`scraper` already
-   clashes with the HTML parser we depend on). Either prefix them
-   (`opennet-sync`, …) or publish one `opennet` facade crate.
+2. Decide whether to publish to crates.io (`sastrakit`, `sastrakit-*`). The
+   ONNX model makes `sastrakit-captcha` large; check the crates.io size limit.
 3. Move the `[Unreleased]` section of `CHANGELOG.md` to `[0.1.0]`.
 4. Tag `v0.1.0` and create a GitHub release.
 
@@ -24,21 +22,21 @@ started from it without losing authorship.
 1. Create the repository under the `Opennet-sastra` org.
 2. Extract the old app with its history:
    ```bash
-   git clone https://github.com/Opennet-sastra/project-opensource opennet-app
-   cd opennet-app
+   git clone https://github.com/Opennet-sastra/sastrakit sastrakit-app
+   cd sastrakit-app
    git filter-repo --subdirectory-filter crates/app
    ```
    This keeps only the app's files and their history, moved to the
    repository root.
 3. Depend on the library through the tag:
    ```toml
-   sync = { git = "https://github.com/Opennet-sastra/project-opensource", tag = "v0.1.0" }
+   sastrakit = { git = "https://github.com/Opennet-sastra/sastrakit", tag = "v0.1.0" }
    ```
    For local work on both repositories at once, point the dependency at a
    local checkout with `[patch]` instead of editing the tag:
    ```toml
-   [patch."https://github.com/Opennet-sastra/project-opensource"]
-   sync = { path = "../project-opensource/crates/sync" }
+   [patch."https://github.com/Opennet-sastra/sastrakit"]
+   sastrakit = { path = "../sastrakit/crates/sync" }
    ```
 4. Bring back the workspace settings the app needs (`dioxus = "=0.7.10"`
    with the `mobile` feature, the release profile, `rust-toolchain.toml`),

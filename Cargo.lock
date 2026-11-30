@@ -90,17 +90,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
-name = "captcha"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "image",
- "log",
- "ndarray 0.16.1",
- "ort",
-]
-
-[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -256,10 +245,6 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
-
-[[package]]
-name = "domain"
-version = "0.1.0"
 
 [[package]]
 name = "dtoa"
@@ -1325,23 +1310,55 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "sastrakit"
+version = "0.1.0"
+dependencies = [
+ "sastrakit-captcha",
+ "sastrakit-domain",
+ "sastrakit-scraper",
+ "sastrakit-storage",
+]
+
+[[package]]
+name = "sastrakit-captcha"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "log",
+ "ndarray 0.16.1",
+ "ort",
+]
+
+[[package]]
+name = "sastrakit-domain"
+version = "0.1.0"
+
+[[package]]
+name = "sastrakit-scraper"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "regex",
+ "reqwest",
+ "sastrakit-domain",
+ "scraper",
+ "tokio",
+]
+
+[[package]]
+name = "sastrakit-storage"
+version = "0.1.0"
+dependencies = [
+ "sastrakit-domain",
+]
+
+[[package]]
 name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "scraper"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "domain",
- "log",
- "regex",
- "reqwest",
- "scraper 0.22.0",
- "tokio",
-]
 
 [[package]]
 name = "scraper"
@@ -1487,13 +1504,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
-name = "storage"
-version = "0.1.0"
-dependencies = [
- "domain",
-]
-
-[[package]]
 name = "string_cache"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1544,16 +1554,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "sync"
-version = "0.1.0"
-dependencies = [
- "captcha",
- "domain",
- "scraper 0.1.0",
- "storage",
 ]
 
 [[package]]
