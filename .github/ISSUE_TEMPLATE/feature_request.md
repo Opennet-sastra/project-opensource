@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an idea or enhancement for opennet
+about: Suggest an idea or enhancement for sastrakit
 title: "[FEAT] "
 labels: enhancement
 ---

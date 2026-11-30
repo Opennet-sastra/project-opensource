@@ -1,6 +1,9 @@
-//! Sync coordinator: wires concrete `scraper::SastraPortalSource` and
-//! `scraper::SastraPublicSource` into `storage`.
-//! Depends on `domain`, `scraper`, `storage`, and `captcha`.
+//! **sastrakit**: an unofficial client library for the SASTRA student portal
+//! and public website.
+//!
+//! [`SyncService`] is the only type apps need. It logs in, solves the captcha
+//! on-device, scrapes portal and public-site data and caches it in
+//! [`storage`](SyncService::storage). All data types are re-exported here.
 
 pub use captcha::OcrDebugResult;
 pub use domain::*;

@@ -1,4 +1,4 @@
-# Contributing to opennet
+# Contributing to sastrakit
 
 ## Workflow
 
@@ -18,7 +18,7 @@ Use conventional commit style:
 
 Never break these architectural rules:
 - `scraper` and `storage` depend on `domain` only, never on each other.
-- Apps (in their own repositories) depend on `sync` only.
+- Apps (in their own repositories) depend on `sastrakit` (the `sync` crate) only.
 - `domain` contains no I/O and no heavy external dependencies.
 - `sync` is the only crate that wires concrete portal sources into `storage`.
 
