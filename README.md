@@ -2,7 +2,7 @@
 
 # opennet
 
-**An open-source Rust core for building SASTRA student apps.**
+**An open-source Rust library for building SASTRA student apps.**
 It logs in, solves the captcha and scrapes your data entirely on your device.
 Bring your own UI.
 
@@ -11,7 +11,7 @@ Bring your own UI.
 ![Rust](https://img.shields.io/badge/rust-stable-orange.svg)
 ![Status](https://img.shields.io/badge/status-alpha-yellow.svg)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Roadmap](docs/ROADMAP.md) · [Open tasks](docs/tasks/README.md) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Building an app](#building-an-app-on-opennet) · [Architecture](#architecture) · [Roadmap](docs/ROADMAP.md) · [Open tasks](docs/tasks/README.md) · [Contributing](#contributing)
 
 </div>
 
@@ -21,16 +21,19 @@ Bring your own UI.
 
 Every SASTRA student app ends up re-solving the same problems: logging into
 the portal, solving its captcha, and parsing fragile HTML. opennet solves them
-**once**, in a reusable Rust library, so you can focus on the app.
+**once**, in a reusable Rust library, so you can focus on your app.
+
+This repository is **only the library**. It has no UI and no UI framework
+dependencies. Apps live in their own repositories and depend on it.
 
 - 🔒 **Private by design.** No backend, no third-party APIs, no analytics.
   The library talks only to SASTRA's own websites, and your password never goes
   anywhere else.
 - 🧠 **On-device captcha solving.** A bundled ONNX OCR model reads the portal
   captcha locally, with no network round-trip.
-- 🧩 **UI-agnostic core.** Plain Rust types and async functions. Use them from
-  Dioxus, Tauri, Slint, egui or a CLI, or wrap them over FFI for
-  Kotlin/Swift/Flutter.
+- 🧩 **UI-agnostic.** Plain Rust types and async functions. Use them from
+  Dioxus, Tauri, Slint, egui, a CLI or a bot. Bindings for Kotlin, Swift and
+  Python are [planned](#using-opennet-from-other-languages).
 - ⚡ **Fast and small.** Native code, a size-optimised release profile, and no
   JavaScript runtime.
 - 🛡️ **Secure defaults.** TLS verification is always on, `unsafe` code is
@@ -45,8 +48,8 @@ the portal, solving its captcha, and parsing fragile HTML. opennet solves them
 
 ## Quick start
 
-Add the core to your project. It isn't on crates.io yet, so use the git
-repository:
+Add the library to your project. It isn't on crates.io yet, so use the git
+repository (pin a tag or `rev` once releases exist):
 
 ```toml
 [dependencies]
@@ -97,14 +100,60 @@ svc.refresh_public().await?;
 let public = svc.get_public_data(); // updates, news, curriculum, faculty, calendar
 ```
 
+## Building an app on opennet
+
+`sync::SyncService` is the only type your app needs. It re-exports every
+data type from `domain` (`PortalData`, `PublicData`, `Credentials`,
+`DomainError`, …), so you don't have to depend on the other crates directly.
+
+| Method | Network | What it does |
+|---|---|---|
+| `fetch_captcha()` | portal | Starts a login session and returns the captcha image as a `data:` URI. |
+| `try_solve_captcha(uri)` | none | Reads the captcha with the on-device model. Returns `None` if it can't, so show the image to the user. |
+| `login_and_sync(creds, code, session_id)` | portal | Logs in and scrapes every portal section into storage. |
+| `refresh()` | portal | Re-scrapes the portal with the stored session. Returns `DomainError::Auth` when there is no session. |
+| `refresh_public()` | public site | Scrapes the public website (dozens of pages). Run it in the background. |
+| `storage().get_portal_data()` / `get_public_data()` | none | Return the last cached snapshot. |
+
+Things to know when you build a UI on it:
+
+- **Async runtime.** The API is `async` and uses `reqwest`, so run it on a
+  Tokio runtime. `SyncService` is `Clone` and cheap to share between tasks.
+- **Always have a captcha fallback.** On-device OCR is good but not perfect.
+  If `try_solve_captcha` returns `None` or the login fails with a captcha
+  error, show `captcha.data_uri` as an image and let the user type it.
+- **Logging.** The library logs through the [`log`](https://docs.rs/log)
+  facade and never prints. Install a logger in your app to see its output,
+  e.g. `env_logger` on desktop or `android_logger` on Android.
+- **ONNX Runtime.** Captcha OCR loads ONNX Runtime dynamically, so the shared
+  library must be available on the device at run time. Bundling it per
+  platform is tracked in [task 03](docs/tasks/03-onnx-runtime.md). Until then,
+  fall back to manual captcha entry.
+- **Storage is in-memory.** Data is lost when your app exits. Persistent
+  storage is tracked in [task 05](docs/tasks/05-persistent-storage.md).
+
+## Using opennet from other languages
+
+The goal is for apps in any stack to use the same Rust scraper. The plan is to
+add an `ffi` crate to this repository, so bindings are versioned together with
+the API:
+
+| Target | Tool | Status |
+|---|---|---|
+| Kotlin (Android), Swift (iOS), Python | [UniFFI](https://github.com/mozilla/uniffi-rs) | Planned, once the API is stable |
+| Node.js / Electron | [napi-rs](https://napi.rs) | On request |
+| Web browsers (WASM) | — | **Not supported.** Browsers block cross-origin requests to the portal, so a web app can't log in directly. |
+
+Until then, Rust UI frameworks (Dioxus, Tauri, Slint, egui, …) can use the
+library directly.
+
 ## Architecture
 
-The workspace is a strict layered design. Arrows point to dependencies:
+The workspace has a strict layered design. Arrows point to dependencies:
 
 ```text
                 ┌──────────────┐
-                │  your app /  │   Dioxus demo in crates/app
-                │     UI       │
+                │   your app   │   lives in its own repository
                 └──────┬───────┘
                        ▼
                 ┌──────────────┐
@@ -131,7 +180,6 @@ The workspace is a strict layered design. Arrows point to dependencies:
 | [`captcha`](crates/captcha) | Embedded ddddocr ONNX model, image preprocessing and CTC decoding. |
 | [`storage`](crates/storage) | Thread-safe store for the session and the latest scraped data. |
 | [`sync`](crates/sync) | `SyncService` wires the pieces together. **Apps depend only on this.** |
-| [`app`](crates/app) | Reference Dioxus UI for Android and desktop. It will move to its own repository. |
 
 The dependency rules are enforced in review (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 `scraper` and `storage` never depend on each other, and only `sync` wires
@@ -140,36 +188,33 @@ concrete sources together.
 ## Building from source
 
 **Prerequisites:** Rust stable. The exact toolchain is pinned in
-`rust-toolchain.toml`, and `rustup` picks it up automatically. To work on the
-demo app you also need the [Dioxus CLI](https://dioxuslabs.com/) (`dx`), and
-for Android the NDK (r26 or r27).
+`rust-toolchain.toml`, and `rustup` picks it up automatically. No UI
+toolkit, WebView or NDK is needed.
 
 ```bash
 git clone https://github.com/Opennet-sastra/project-opensource
 cd project-opensource
 
-# Core library: the same gate CI runs
+# The same gate CI runs
 cargo fmt --all -- --check
-cargo clippy --workspace --exclude app --all-targets -- -D warnings
-cargo test --workspace --exclude app
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
 
-Demo app (needs [`just`](https://github.com/casey/just)):
-
-```bash
-just run      # Windows desktop
-just apk      # Android APK (arm64)
-```
+With [`just`](https://github.com/casey/just) installed, `just check` runs all
+three and `just doc` builds the API docs.
 
 Parser tests use saved HTML in [`fixtures/`](fixtures), so they need no
 network access and no SASTRA account.
 
 ## Status
 
-opennet is **alpha**. The core works end to end against the student portal.
-Known gaps are tracked as assignable tasks. The main ones are:
+opennet is **alpha**. The library works end to end against the student
+portal, but the API may still change before `v0.1.0`. Known gaps are tracked as
+assignable tasks. The main ones are:
 
 - Public-site requests currently fail the TLS handshake ([task 01](docs/tasks/01-public-site-tls.md))
+- Scrape errors are reported as empty data ([task 02](docs/tasks/02-portal-error-reporting.md))
 - On phones, captcha solving needs ONNX Runtime bundled ([task 03](docs/tasks/03-onnx-runtime.md))
 - Storage is in-memory only ([task 05](docs/tasks/05-persistent-storage.md))
 
@@ -187,17 +232,28 @@ Contributions are very welcome, from first-timers too.
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first. **Never commit credentials,
 session cookies or real student data**, including in test fixtures.
 
+UI and app features don't belong here. Contribute them to an app repository
+instead, and open an issue here if the app needs something the library
+doesn't offer yet.
+
 ## Security
 
 Found a vulnerability, for example credential handling, session leaks or TLS?
 Please **don't** open a public issue. Follow [SECURITY.md](SECURITY.md).
 
-## Disclaimer
+## Responsible use
 
 opennet is an independent, community project. It is **not affiliated with,
 endorsed by, or supported by SASTRA Deemed University**. It only accesses data
-that you can already see with your own login. Use it with your own account,
-responsibly, and in line with the university's policies.
+that you can already see with your own login.
+
+If you build on it:
+
+- Only ever log in with the user's own account, and keep their credentials on
+  their device.
+- Don't scrape in bulk or poll aggressively. Refresh when the user asks, or at
+  most every few hours in the background.
+- Follow the university's policies.
 
 ## License
 
@@ -209,5 +265,5 @@ licensed the same way, without additional terms.
 ## Acknowledgements
 
 - [ddddocr](https://github.com/sml2h3/ddddocr) for the OCR model used to read captchas (MIT)
-- [reqwest](https://github.com/seanmonstar/reqwest), [scraper](https://github.com/causal-agent/scraper),
-  [ort](https://github.com/pykeio/ort) and [Dioxus](https://github.com/DioxusLabs/dioxus)
+- [reqwest](https://github.com/seanmonstar/reqwest), [scraper](https://github.com/causal-agent/scraper)
+  and [ort](https://github.com/pykeio/ort)

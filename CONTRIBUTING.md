@@ -9,7 +9,7 @@
 ## Commit Messages
 
 Use conventional commit style:
-- `feat: add marks breakdown screen`
+- `feat: scrape internal marks breakdown`
 - `fix: handle empty captcha response`
 - `docs: update build guide`
 - `refactor: simplify attendance parsing`
@@ -18,9 +18,15 @@ Use conventional commit style:
 
 Never break these architectural rules:
 - `scraper` and `storage` depend on `domain` only, never on each other.
-- `app` depends on `storage` and `sync` only, never on `scraper`.
+- Apps (in their own repositories) depend on `sync` only.
 - `domain` contains no I/O and no heavy external dependencies.
 - `sync` is the only crate that wires concrete portal sources into `storage`.
+
+## Scope
+
+This repository is the library only. UI code, screens and app packaging
+belong in an app repository. If an app needs data or behaviour the library
+doesn't offer, open an issue here describing what's missing.
 
 ## Finding Something to Work On
 
@@ -41,8 +47,7 @@ Open work is written up as self-contained tasks in
 Run the same gate CI runs before opening a PR:
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --exclude app --all-targets -- -D warnings
-cargo test --workspace --exclude app
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
 ```
-`just check` also builds the Dioxus `app` crate, which needs the platform's
-WebView and TLS libraries.
+or simply `just check`.

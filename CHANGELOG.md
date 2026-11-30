@@ -8,7 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Layered workspace architecture (`domain`, `scraper`, `captcha`, `storage`, `sync`, `app`).
-- Portal scraper implementation covering Profile, Attendance, Marks, Grades, Exams, Hostel, Absent Hours, and Course History.
-- Mobile Dioxus UI with interactive captcha entry and auto-refresh.
-- Workspace linting, Android packaging config, and community governance templates.
+- Layered workspace architecture (`domain`, `scraper`, `captcha`, `storage`, `sync`).
+- Portal scraper covering Profile, Attendance, Marks, Grades, Exams, Hostel, Absent Hours and Course History.
+- Public website scrapers for academic updates, news and events, curriculum, faculty and the academic calendar.
+- On-device captcha solving with an embedded ONNX OCR model.
+- CI running fmt, clippy (`-D warnings`) and tests.
+
+### Changed
+- `SyncService` methods return `DomainError` instead of `String`.
+- Library crates log through the `log` facade instead of printing.
+
+### Security
+- TLS certificate verification is always on.
+- Passwords and session cookies are redacted from `Debug` output.
+
+### Removed
+- The Dioxus demo app (`crates/app`). This repository is now the library only;
+  the app moves to its own repository.
