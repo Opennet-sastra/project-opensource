@@ -12,14 +12,6 @@ check:
 deny:
     cargo deny check
 
-# Static checks for every crate, including the phone app (swi-testbed)
-check-all: check
-
-# Build the swi-testbed APK (arm64 phones)
-testbed-apk:
-    cd crates/swi-testbed; dx build --android --target aarch64-linux-android
-
-# Phone live check: build, install and launch (no separate APK build needed) swi-testbed on a connected device (adb)
-verify-phone:
-    adb devices
-    dx serve --android --package swi-testbed
+# Build the login test APK (arm64 phones)
+login-apk:
+    cd crates/login-test && dx build --android --target aarch64-linux-android

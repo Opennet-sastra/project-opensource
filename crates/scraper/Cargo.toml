@@ -1,0 +1,16 @@
+[package]
+name = "scraper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+domain = { workspace = true }
+reqwest = { workspace = true }
+regex = { workspace = true }
+log = { workspace = true }
+html_scraper = { workspace = true }
+tokio = { version = ">=1.45", features = ["rt", "macros"] }

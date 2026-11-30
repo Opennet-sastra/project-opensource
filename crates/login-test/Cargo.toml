@@ -1,5 +1,5 @@
 [package]
-name = "swi-testbed"
+name = "login-test"
 description = "Throwaway Dioxus app for manually testing the swi-portal login on a phone"
 version.workspace = true
 edition.workspace = true

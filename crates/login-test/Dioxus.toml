@@ -1,5 +1,5 @@
 [application]
-name = "swi-testbed"
+name = "login-test"
 
 [bundle]
 identifier = "dev.opennet.logintest"

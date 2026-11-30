@@ -91,10 +91,4 @@ impl Error {
             Self::Network { .. } | Self::Timeout { .. } | Self::PortalDown { .. }
         )
     }
-
-    /// True for failures about the call itself rather than one page (cancelled, misconfigured).
-    /// `fetch()` returns these as the outer `Err`; everything else is a per-module `Failed`.
-    pub fn is_call_level(&self) -> bool {
-        matches!(self, Self::Cancelled | Self::Configuration(_))
-    }
 }
