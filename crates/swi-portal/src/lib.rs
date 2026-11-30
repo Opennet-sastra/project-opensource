@@ -16,9 +16,13 @@
 
 mod auth;
 mod client;
+mod engine;
 pub mod http;
+pub mod modules;
+pub mod parse;
 
 pub use client::PortalClient;
+pub use engine::{Image, Page};
 pub use swi_core::{
     CaptchaImage, CaptchaSolver, ClientConfig, Credentials, Error, FetchResult, HttpClient,
     HttpMethod, HttpRequest, HttpResponse, Raw, Result, RetryPolicy, Secret, Session,

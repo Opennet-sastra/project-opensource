@@ -162,8 +162,8 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 |---|---|---|---|---|
 | 0 | Foundations | done | | `swi-core` crate; decisions in section 9 |
 | 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
-| 2 | Engine and helpers | not started | | |
-| 3 | Student Profile | not started | | |
+| 2 | Engine and helpers | done | | `PortalClient::fetch_page` (engine), `parse` helpers, `modules/` template, the `examples/` binaries were later removed; manual runs go through `swi-testbed` |
+| 3 | Student Profile | done (live verified) | | `modules::profile`, `PortalClient::profile()`; verified 2026-11-30 |
 | 4 | Courses | not started | | |
 | 5 | End Semester Assessment | not started | | |
 | 6 | Timetable | not started | | |
@@ -188,7 +188,7 @@ open questions handed to later phases.
 - Section 3 defaults confirmed. Dates/times: `chrono`, IST made explicit via `swi_core::ist()` (`+05:30`); date-only values are `NaiveDate`.
 - `fetch()` returns `Result<FetchResult<T>, Error>`; outer `Err` only for call-level failures (`Cancelled`, `Configuration`).
 - `FetchResult::Failed { error, partial }` (struct variant) so partial data survives a failure.
-- Crates: new `swi-core` and `swi-portal` (a crate named `core` would shadow Rust's `core`). Old `scraper/src/portal` is to be deleted once `swi-portal` replaces it; `public/`, `captcha`, `domain` untouched for now.
+- Crates: new `swi-core` and `swi-portal` (a crate named `core` would shadow Rust's `core`). Old `scraper/src/portal` and the old public-site scraper (`crates/scraper`, `fixtures/sastra_*.html`) are deleted; `captcha` untouched for now; `domain` (public-site types) deleted too, public scraping to be replanned.
 - Transport: `HttpClient` trait (core) never follows redirects and keeps no cookies; the portal layer follows redirects manually (host re-checked each hop), owns cookies, paces requests (500 ms + up to 300 ms jitter), retries transient failures on GET only.
 - Safety: https + `webstream.sastra.edu` pin on every request; only `GET` plus the single login `POST`; denylist for state-changing pages; `Credentials`/`Session`/`Secret` redact in `Debug`; password zeroed on drop; `txtPA=2` (forgot password) never sent.
 - Logging: `log` facade only; never log passwords, cookies, captcha text, response bodies.
@@ -210,6 +210,22 @@ open questions handed to later phases.
 - Concurrent sessions for one account: both stay alive. A serialized/restored `Session` works. A made-up cookie gives `SessionExpired`. A solver returning `Cancelled` aborts the login with `Cancelled`. Honest `swi-portal/0.1` User-Agent is accepted.
 - Session lifetime and the lockout threshold were not tested (deliberately: no repeated bad-password attempts on a real account). Treat lockout as unknown; keep the default budget at 1.
 - Visiting the portal root (`/sastrapwi/`) with a live cookie showed the login page, and a later protected request failed; avoid touching the root while holding a session.
+
+### 2026-11-30: Phases 2 and 3 (branch `scraper/phase-0-1`, not committed yet)
+
+**Phase 2 (engine and helpers)**
+- `PortalClient::fetch_page(&mut Session, path) -> Result<Page>`: read-only GET through the pinned/paced transport, then the shared checks: empty 404 or login form -> `SessionExpired`, other non-200 -> `PortalDown`. `Page::require_markers` turns missing markers into `LayoutChanged`.
+- `swi_portal::parse`: `clean` (nbsp/whitespace), `text_of`, `first_text`, `table_rows`, `parse_number`, `parse_roman`, `parse_date`. Unit tested.
+- Module template = `modules/profile.rs`: `PATH`, `MARKERS`, typed struct, pure `parse(&Page) -> FetchResult<T>` with sanitized fixture tests, plus a `PortalClient::<module>()` method. The outer `Err` is only for `Error::is_call_level()` (`Cancelled`, `Configuration`).
+- (Removed 2026-11-30) `examples/dump` and `examples/profile` were dev tools; manual verification now goes through the `swi-testbed` app.
+- **Key finding:** `usermanager/home.jsp` is only a shell. Sidebar items are loaded by jQuery `.load()` from separate URLs (see `getStudentDetails` JS): `resource/dashboard.jsp` (profile), `resource/StudentDetailsResources.jsp?resourceid=N` for most others (N is in each sidebar link), plus dedicated pages (`accounts/FeedueIndex.jsp`, `academy/studentHourWiseAttendance.jsp`, ...). A plain GET with the session cookie is enough.
+
+**Phase 3 (profile)**
+- `GET resource/dashboard.jsp`: server-rendered fragment, read-only. Markers: `profile-text-bold`, `Register No.`.
+- Fields: name, register no, programme (full line kept), specialization (trailing `( ... )`), semester as `Raw<u8>`, `photo_url` (absolute, host-checked, needs the cookie), optional `cgpa` from the gauge.
+- School name is only in the `home.jsp` sidebar; not fetched.
+- No empty state exists: missing markers -> `LayoutChanged`, never `Empty`.
+- The page also holds an (empty) "Mentor Meeting Information" table; left for a later page session.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

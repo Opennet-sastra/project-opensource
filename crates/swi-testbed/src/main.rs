@@ -1,7 +1,7 @@
 //! Throwaway test app for the `swi-portal` login.
 //!
-//! Enter register number + password, type the captcha shown, and on success a black screen
-//! saying "pvt portal inside" appears. Nothing is stored; credentials live only in memory.
+//! Enter register number + password, type the captcha shown, and on success the scraped student profile
+//! (name, register number, programme, semester, photo, CGPA) is shown. Nothing is stored; credentials live only in memory.
 
 #![allow(non_snake_case, clippy::needless_pass_by_value)]
 
@@ -9,8 +9,10 @@ use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dioxus::prelude::*;
 use std::sync::Arc;
+use swi_portal::modules::profile::Profile;
 use swi_portal::{
-    CaptchaImage, CaptchaSolver, ClientConfig, Credentials, Error, PortalClient, Session,
+    CaptchaImage, CaptchaSolver, ClientConfig, Credentials, Error, FetchResult, PortalClient,
+    Session,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -28,7 +30,43 @@ img.captcha { width: 100%; background: #fff; border: 1px solid #bbb; border-radi
 .black { min-height: 100vh; background: #000; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; }
 .black .msg { font-size: 22px; }
 .black button { background: #222; font-size: 14px; padding: 8px 14px; }
+.profile { max-width: 420px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.profile img.photo { width: 140px; height: 140px; object-fit: cover; border-radius: 50%; background: #ddd; }
+.profile .name { font-size: 22px; font-weight: bold; }
+.profile dl { width: 100%; margin: 8px 0 0; }
+.profile dt { font-size: 12px; color: #6b7280; margin-top: 8px; }
+.profile dd { margin: 0; font-size: 16px; }
 ";
+
+/// What the logged-in screen shows.
+#[derive(Clone, PartialEq)]
+enum ProfileView {
+    Loading,
+    Ready {
+        profile: Profile,
+        photo: Option<String>,
+    },
+    Problem(String),
+}
+
+async fn load_profile(client: &PortalClient, session: &mut Session) -> ProfileView {
+    match client.profile(session).await {
+        Ok(FetchResult::Fresh(profile)) => {
+            let photo =
+                match &profile.photo_url {
+                    Some(url) => client.fetch_image(session, url).await.ok().map(|img| {
+                        format!("data:{};base64,{}", img.mime, STANDARD.encode(&img.bytes))
+                    }),
+                    None => None,
+                };
+            ProfileView::Ready { profile, photo }
+        }
+        Ok(FetchResult::Empty) => ProfileView::Problem("The portal returned no profile.".into()),
+        Ok(FetchResult::Failed { error, .. }) | Err(error) => {
+            ProfileView::Problem(format!("Could not load profile: {error}"))
+        }
+    }
+}
 
 /// A captcha waiting for the user's answer.
 struct CaptchaRequest {
@@ -62,8 +100,17 @@ fn main() {
 
 #[component]
 fn App() -> Element {
-    let client =
-        use_hook(|| Arc::new(PortalClient::new(ClientConfig::default()).expect("HTTP client")));
+    let client = use_hook(|| {
+        Arc::new(
+            PortalClient::new(ClientConfig {
+                // Manual testing only: skip the polite inter-request pacing.
+                min_request_interval: std::time::Duration::ZERO,
+                jitter: std::time::Duration::ZERO,
+                ..ClientConfig::default()
+            })
+            .expect("HTTP client"),
+        )
+    });
 
     let mut reg_no = use_signal(String::new);
     let mut password = use_signal(String::new);
@@ -72,6 +119,7 @@ fn App() -> Element {
     let mut busy = use_signal(|| false);
     let mut pending = use_signal(|| None::<CaptchaRequest>);
     let mut session = use_signal(|| None::<Session>);
+    let mut view = use_signal(|| ProfileView::Loading);
 
     let login = {
         let client = client.clone();
@@ -102,10 +150,14 @@ fn App() -> Element {
                 pending.set(None);
                 busy.set(false);
                 match result {
-                    Ok(s) => {
+                    Ok(mut s) => {
                         password.set(String::new());
                         status.set(String::new());
+                        view.set(ProfileView::Loading);
+                        session.set(Some(s.clone()));
+                        let loaded = load_profile(&client, &mut s).await;
                         session.set(Some(s));
+                        view.set(loaded);
                     }
                     Err(e) => status.set(format!("Login failed: {e}")),
                 }
@@ -137,6 +189,7 @@ fn App() -> Element {
             let client = client.clone();
             spawn(async move {
                 let current = session.write().take();
+                view.set(ProfileView::Loading);
                 if let Some(s) = current {
                     if let Err(e) = client.logout(&s).await {
                         status.set(format!("Logout problem: {e}"));
@@ -147,11 +200,45 @@ fn App() -> Element {
     };
 
     if session.read().is_some() {
+        let body = match view() {
+            ProfileView::Loading => rsx! { div { class: "status", "Loading profile..." } },
+            ProfileView::Problem(msg) => rsx! { div { class: "status", "{msg}" } },
+            ProfileView::Ready { profile, photo } => {
+                let specialization = profile.specialization.clone().unwrap_or_else(|| "-".into());
+                let cgpa = profile
+                    .cgpa
+                    .as_ref()
+                    .map_or("-".to_owned(), |c| c.raw.clone());
+                rsx! {
+                    div { class: "profile",
+                        if let Some(uri) = photo {
+                            img { class: "photo", src: "{uri}" }
+                        }
+                        div { class: "name", "{profile.name}" }
+                        dl {
+                            dt { "Register number" }
+                            dd { "{profile.register_no}" }
+                            dt { "Programme" }
+                            dd { "{profile.programme}" }
+                            dt { "Specialization" }
+                            dd { "{specialization}" }
+                            dt { "Current semester" }
+                            dd { "{profile.semester.raw}" }
+                            dt { "CGPA" }
+                            dd { "{cgpa}" }
+                        }
+                    }
+                }
+            }
+        };
         return rsx! {
             style { "{CSS}" }
-            div { class: "black",
-                div { class: "msg", "pvt portal inside" }
-                button { onclick: logout, "Logout" }
+            div { class: "screen",
+                div { class: "card",
+                    h1 { "Student profile" }
+                    {body}
+                    button { class: "secondary", onclick: logout, "Logout" }
+                }
             }
         };
     }

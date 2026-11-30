@@ -12,20 +12,27 @@ Open-source Rust crates, no backend: everything runs on the user's machine.
 
 ```
 swi-portal ──► swi-core        (authenticated student portal)
-scraper ─────► domain          (public sastra.edu site)
+swi-testbed ─► swi-portal      (Dioxus phone app for manual testing of every module)
 captcha                        (local OCR, used as a CaptchaSolver)
 ```
 
 - **`swi-core`**: shared types, errors, `FetchResult`, `Session`, and the `HttpClient` / `CaptchaSolver` traits. No networking.
-- **`swi-portal`**: read-only client for the SWI student portal (login, session, logout; page modules to come). See `docs/scraper-roadmap.md`.
+- **`swi-portal`**: read-only client for the SWI student portal (login, session, logout, page modules). See `docs/scraper-roadmap.md`.
 - **`captcha`**: local OCR that solves the portal captcha image.
-- **`scraper`**: scraper for the public SASTRA website (calendar, curriculum, faculty, banner).
-- **`domain`**: data types for the public-site scraper.
+- **`swi-testbed`**: Dioxus phone app for trying the portal client on a real device. Not part of the library.
+
+Public-site (sastra.edu) scraping was removed and will be replanned.
 
 ## How to Build
 
-### Commands
-- Check all crates: `cargo check --workspace`
-- Lint: `cargo clippy --workspace --all-targets -- -D warnings`
-- Test: `cargo test --workspace`
-- Manual portal login check: `SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example login`
+Uses [`just`](https://github.com/casey/just); the plain `cargo` commands work too.
+
+### Check everything (static)
+- `just check-all`: fmt, clippy (`-D warnings`) and tests for all crates, including `swi-testbed`.
+- Same by hand: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+- Fast compile-only check: `cargo check --workspace`.
+
+### Verify on phone (live portal)
+Needs the Dioxus CLI (`dx`), the Android SDK/NDK and a phone with USB debugging.
+- `just testbed-apk`: builds the `swi-testbed` APK for arm64.
+- `just verify-phone`: builds, installs and launches `swi-testbed` on the connected device; enter your credentials in the app.
