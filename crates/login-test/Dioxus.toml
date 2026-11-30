@@ -1,0 +1,6 @@
+[application]
+name = "login-test"
+
+[bundle]
+identifier = "dev.opennet.logintest"
+publisher = "Opennet"

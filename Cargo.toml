@@ -2,10 +2,11 @@
 resolver = "2"
 members = [
     "crates/domain",
+    "crates/swi-core",
+    "crates/swi-portal",
     "crates/scraper",
     "crates/captcha",
-    "crates/storage",
-    "crates/sync",
+    "crates/login-test",
 ]
 
 [workspace.package]
@@ -28,10 +29,9 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 
 [workspace.dependencies]
-domain = { path = "crates/domain", package = "sastrakit-domain" }
-scraper = { path = "crates/scraper", package = "sastrakit-scraper" }
-captcha = { path = "crates/captcha", package = "sastrakit-captcha" }
-storage = { path = "crates/storage", package = "sastrakit-storage" }
+domain = { package = "sastrakit-domain", path = "crates/domain" }
+captcha = { package = "sastrakit-captcha", path = "crates/captcha" }
+dioxus = { version = "=0.7.10", features = ["mobile"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["cookies", "gzip", "json", "rustls-tls-webpki-roots"] }
 regex = { version = "=1.13.2" }
 base64 = { version = "=0.22.1" }

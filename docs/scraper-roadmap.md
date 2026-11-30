@@ -1,0 +1,220 @@
+# Scraper Roadmap: Private Student Portal (SWI)
+
+Plan for the full rebuild of the authenticated student-portal scraper. Old scraper code is **not**
+reused. Data scope is the "Private Data" section of `docs/Inventory.md`. Captcha/OCR is a separate
+track; the scraper only sees a solver interface.
+
+**How to use this file.** Each phase is done in its own chat session. A session reads sections 1 to 6
+(common material), does its phase, then updates section 8 (status) and section 9 (session log) before
+it ends. Page phases (3 to 14) run their own Q/A for that page using the template in section 7.
+This file is the source of truth; do not rely on chat history.
+
+---
+
+## 1. Goal and constraints (apply to every phase)
+
+- Open-source Rust crate. Third parties build their own apps on it; our own Dioxus app uses it too.
+- **Serverless:** everything runs on the user's machine. No backend, no hosted API, no third-party
+  services, no telemetry. Credentials go only to the official portal host.
+- Rust crate only for v1: no FFI, bindings, sidecar or CLI product. (A small `examples/` binary is
+  used for manual verification.)
+- Platform independence comes from Dioxus; each target (desktop, Android, iOS if wanted) is
+  verified by `cargo check`/manual run. **Web/WASM is unsupported** (portal is cross-origin).
+- Strictly **read-only**: the scraper never calls a state-changing endpoint (leave applications,
+  grievances, password change, payments, logout is the only session action allowed).
+- No headless browser, ever. HTTP + HTML (or JSON where the portal offers it).
+- Raw data only. Calculations, insights and business logic belong to the consuming app.
+
+## 2. Settled decisions
+
+| Area | Decision |
+|---|---|
+| Module layout | One module per SWI subpage; a module may contain several files (e.g. `attendance/{attendance_a, attendance_b, hour_wise, absent_details}.rs`) |
+| Public API | Resource-based: `client.attendance().fetch().await`, `client.timetable().fetch().await`, ... |
+| Result type | `FetchResult<T> = Fresh(T) / Empty / Failed(Error)`; partial results preserved; a failure is never shown as empty |
+| Errors | Detailed enum with context: `Network`, `Timeout`, `SessionExpired`, `InvalidCredentials`, `WrongCaptcha`, `PortalDown`, `LayoutChanged`, `Parse`, `RateLimited`, `AccessDenied`, `AuthenticationRequired`, `Cancelled`, `Configuration`, `Unsupported` |
+| Raw values | Keep original strings next to parsed values, selectively (key fields) |
+| Identifiers | Course code is the stable identifier across modules |
+| Derived data | None in the scraper |
+| Build order | Modules follow the order in `Inventory.md` |
+| Verification | Basic manual run per module; **no test fixture files for now** |
+
+## 3. Assumed defaults (confirm or change in Phase 0)
+
+These were recommended but not explicitly confirmed. Treat as defaults until Phase 0 records a decision.
+
+- Async only (no blocking wrapper). `reqwest` by default behind a small `HttpClient` trait (for mocking and custom proxies).
+- Cargo workspace: `core` (types, errors, `FetchResult`, `Session`, traits), `portal` (HTTP, auth, engine, modules),
+  `captcha` (separate track). The fate of the existing crates is decided in Phase 0.
+- HTML parsing with CSS selectors (`scraper` crate); regex only for tiny text patterns.
+- Credentials never persisted by the crate (memory only, wiped after use); the app owns storage; the crate may accept a
+  secure-storage callback for the session. Passwords, cookies and student data are never logged.
+- Credentials are hard-pinned to the official portal host.
+- Politeness on by default: rate limit, low concurrency, jitter, honest User-Agent.
+- `Session` is opaque and serializable. Expiry is reported as `SessionExpired`; auto re-login is opt-in.
+- Dates/times: ISO-8601 with IST made explicit (G51 still open).
+- Public API is semver-versioned from 0.1, documented as unstable until 1.0.
+- CI gates: `fmt`, `clippy -D warnings`, build, `cargo check` for the Android target.
+
+## 4. Architecture overview
+
+```text
+core/      FetchResult<T>, Error (+context), Session, Raw<T> (raw string + parsed), traits:
+           HttpClient, CaptchaSolver, SessionStore(optional)
+portal/
+  http/    client setup, cookies/headers, redirects, timeouts, rate limit, read-only guard, host pin
+  auth/    captcha fetch -> solver -> login -> Session; logout; expiry detection
+  engine/  fetch page -> validate response (login page? error page? layout markers?) -> parse -> FetchResult
+  parse/   table/row helpers, text normalisation, date/time (IST) and number helpers
+  modules/ one directory per SWI subpage (profile, courses, assessment, timetable, marks, attendance, ...)
+  client   Client facade: client.<resource>().fetch(), plus fetch_all() returning per-module results
+examples/  manual-run binary: login, fetch a module, print JSON
+```
+
+Shared rules enforced by the engine (modules do not reimplement them):
+1. Check HTTP status before parsing.
+2. Detect login/redirect/error pages returned with HTTP 200 -> `SessionExpired` / `AuthenticationRequired`.
+3. Check structural markers before parsing; missing markers -> `LayoutChanged` (never an empty list).
+4. A page that is structurally valid but has no rows -> `Empty`.
+5. One request per distinct page; one response may feed several modules or files.
+6. Bounded timeouts; retry only transient network/server failures.
+
+## 5. Conventions
+
+- Branch per phase, PR into `main` (never push directly). Conventional commit messages. Tooling files
+  (`.claude/`, `.gortex/`, `CLAUDE.md`, `AGENTS.md`, `docs/brainstrom.md`) stay out of git.
+- Real student data must never be committed. Page HTML used while developing a module stays local
+  (outside the repo or gitignored) and is sanitized if it is ever shared.
+- Every public item has rustdoc. Library crates log through the `log` facade only.
+- Done for a module: endpoint confirmed, parser returns typed data + typed errors, wired into the client facade,
+  manual run verified against the real portal, rustdoc written, status table updated.
+
+## 6. Phases
+
+| # | Phase | Output | Depends on |
+|---|---|---|---|
+| 0 | Foundations and contracts | Workspace, core types, error enum, `FetchResult`, traits, politeness config, logging/redaction rules, confirmed defaults | none |
+| 1 | Auth and session | Login flow (reg no + password + captcha via `CaptchaSolver`), `Session`, expiry detection, logout, retry policy | 0, a real login capture |
+| 2 | Scrape engine and parse helpers | Request layer, response validation, structural-marker checks, table/text/date helpers, module template, manual-run example | 0, 1 |
+| 3 | Student Profile | name, register no, photo URL, programme, specialization, current semester | 2 |
+| 4 | Courses (current semester) | Table A courses; Table B GCR details | 2 |
+| 5 | End Semester Assessment | Assessment rows (multiple per course preserved) | 2 |
+| 6 | Timetable | Weekly grid (incl. empty periods) + course/faculty details | 2 |
+| 7 | Internal Marks | CIA marks + component details | 2 |
+| 8 | Attendance | Course-wise + cumulative/monthly + overall summary | 2 |
+| 9 | Hour Wise Attendance | Date + period records and summary values | 2 |
+| 10 | Absent Details | Every absence record (correlation with timetable is the app's job) | 2 |
+| 11 | Exam Schedule | Complete schedule table | 2 |
+| 12 | Credits / Marks | Marks and grades, SGPA per semester, CGPA | 2 |
+| 13 | Fee Collections | Full payment history | 2 |
+| 14 | Fee Due | Due records by category (SASTRA, Hostel, SRC, Chennai Campus) | 2 |
+| 15 | Facade, docs, release | `Client`, `fetch_all()`, rustdoc, README + examples, CI, tag 0.1.0 | 3 to 14 |
+
+Phases 3 to 14 are independent of each other once Phase 2 is done and may be run in any order or in parallel
+sessions; the default order is the Inventory order. Pages that share one portal request (found in a page session) must
+note it in section 9 so the engine reuses the response.
+
+### Phase details
+
+**Phase 0: Foundations and contracts.** Confirm section 3 defaults. Decide what happens to the existing crates.
+Define `FetchResult`, the error enum with context fields, `Raw<T>`, `Session`, the `HttpClient` and `CaptchaSolver`
+traits, config (timeouts, rate limit, User-Agent, host pin). Decide the `fetch()` return shape: `FetchResult<T>` directly,
+or `Result<FetchResult<T>, Error>` with the outer error only for call-level failures (`Cancelled`, `Configuration`).
+Decide date/time representation (G51) and fetch granularity / duplicate-request handling (G54).
+
+**Phase 1: Auth and session.** Needs one real login captured in DevTools (sanitized HAR is ideal). Questions to settle:
+what the token is, whether the flow is multi-step, hidden fields/CSRF, session lifetime and concurrency, lockout after wrong
+attempts (sets the retry budget), logout endpoint. Captcha OCR itself is out of scope: the scraper calls `CaptchaSolver`.
+
+**Phase 2: Engine and helpers.** Build the generic fetch -> validate -> parse -> `FetchResult` pipeline, table helpers,
+normalisation (nbsp, whitespace, number/date formats), and a module template that page phases copy. Build the `examples/`
+manual-run binary used to verify every later phase.
+
+**Phases 3 to 14: one page each.** Run the page Q/A (section 7) first, then implement. Field lists come from
+`docs/Inventory.md`; do not restate them here.
+
+**Phase 15: Facade and release.** `Client` ties modules together; `fetch_all()` returns one `FetchResult` per module and
+never lets one failure hide the others. Final rustdoc pass, README, examples, CI, `0.1.0` tag. Distribution-app work is separate.
+
+## 7. Page session template (Phases 3 to 14)
+
+Start each page session with this Q/A, record answers in section 9, then implement.
+
+1. **Page and access:** URL, HTTP method, query/form parameters, any per-page token. Is it reached from a sidebar action or a
+   direct URL? Does it require a selection first (semester, course)?
+2. **Read-only check:** can this page change server state in any way? (If yes, how do we avoid it?)
+3. **Format:** server-rendered HTML or a JSON/XHR response? Does any content need JavaScript?
+4. **Sample response:** provide a real page response (saved HTML or pasted source). Never write selectors from the parent page's
+   JavaScript alone. Provide an empty-state example if one exists.
+5. **Structure and markers:** which headers/ids/table captions prove the layout is intact (used for `LayoutChanged`)?
+6. **Fields:** map each Inventory field to a table/column; note anything extra worth keeping. Which fields keep a raw string?
+7. **Quirks:** encoding, nbsp, date/time formats, blank cells, merged cells, pagination, multiple tables on one page.
+8. **Overlap:** does this response share data/requests with another page? Reuse the response instead of re-fetching.
+9. **Empty vs failed:** what does a genuinely empty result look like, and what do a logged-out or error response look like?
+10. **Identifiers:** which field is the course code (or other join key) and how is it formatted?
+11. **Manual verification:** exact steps to run the example against the real portal and what output proves it works.
+
+Output of the session: the module, the example wiring, rustdoc, and a filled entry in sections 8 and 9.
+
+## 8. Status
+
+| # | Phase | Status | PR | Notes |
+|---|---|---|---|---|
+| 0 | Foundations | done | | `swi-core` crate; decisions in section 9 |
+| 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
+| 2 | Engine and helpers | not started | | |
+| 3 | Student Profile | not started | | |
+| 4 | Courses | not started | | |
+| 5 | End Semester Assessment | not started | | |
+| 6 | Timetable | not started | | |
+| 7 | Internal Marks | not started | | |
+| 8 | Attendance | not started | | |
+| 9 | Hour Wise Attendance | not started | | |
+| 10 | Absent Details | not started | | |
+| 11 | Exam Schedule | not started | | |
+| 12 | Credits / Marks | not started | | |
+| 13 | Fee Collections | not started | | |
+| 14 | Fee Due | not started | | |
+| 15 | Facade, docs, release | not started | | |
+
+## 9. Session log (append, newest last)
+
+Each session adds an entry: date, phase, decisions made, endpoints/params confirmed, quirks found, shared-request notes,
+open questions handed to later phases.
+
+### 2026-11-29: Phases 0 and 1 (branch `scraper/phase-0-1`)
+
+**Decisions (Phase 0)**
+- Section 3 defaults confirmed. Dates/times: `chrono`, IST made explicit via `swi_core::ist()` (`+05:30`); date-only values are `NaiveDate`.
+- `fetch()` returns `Result<FetchResult<T>, Error>`; outer `Err` only for call-level failures (`Cancelled`, `Configuration`).
+- `FetchResult::Failed { error, partial }` (struct variant) so partial data survives a failure.
+- Crates: new `swi-core` and `swi-portal` (a crate named `core` would shadow Rust's `core`). Old `scraper/src/portal` is to be deleted once `swi-portal` replaces it; `public/`, `captcha`, `domain` untouched for now.
+- Transport: `HttpClient` trait (core) never follows redirects and keeps no cookies; the portal layer follows redirects manually (host re-checked each hop), owns cookies, paces requests (500 ms + up to 300 ms jitter), retries transient failures on GET only.
+- Safety: https + `webstream.sastra.edu` pin on every request; only `GET` plus the single login `POST`; denylist for state-changing pages; `Credentials`/`Session`/`Secret` redact in `Debug`; password zeroed on drop; `txtPA=2` (forgot password) never sent.
+- Logging: `log` facade only; never log passwords, cookies, captcha text, response bodies.
+
+**Login flow (Phase 1, observed on the live portal)**
+1. `GET /sastrapwi/` sets `JSESSIONID` (Path=/sastrapwi; Secure; HttpOnly). Form `#frmLogin`: `txtRegNumber`, `txtPwd`, `txtPA` (0 default, JS sets 1 on submit), `answer` (captcha, 5 chars enforced client-side).
+2. `GET stickyImg?ms=N` with the cookie returns a 200x50 PNG. **Quirk:** the first call right after the cookie is issued returned an empty body (and rotated the cookie); the next call returned the image. Code retries up to 4 times.
+3. `POST /sastrapwi/` form-encoded with `txtPA=1`. Success expected as a redirect (verified by loading the target and checking it is not the login page).
+4. Failure is HTTP 200 with the login page plus `<div class="ui-state-error msg-box">Login failed, ...</div>`. Seen: "Invalid Register Number or Password!". **Pitfall:** the page's own JavaScript always contains "Invalid captcha!" / "Invalid register number!", so only the msg-box text may be inspected.
+5. `GET Logout.jsp` for logout (assumed from the sidebar handler list; to confirm in the live run).
+- Session = the cookie jar (`JSESSIONID`); expiry is served as the login page with HTTP 200 -> `SessionExpired` via `is_login_page`.
+- Retry budget: wrong captcha retried up to 3 times with a fresh captcha; bad register number/password is never retried (lockout rule unknown).
+
+**Live verification with a real account (2026-11-29) and corrections**
+- Success: POST returns `302` with `Location: usermanager/home.jsp`; that page is `200` (~34 KB, title "Student Home Page"). Liveness page is `usermanager/home.jsp`.
+- **Logout is `usermanager/Logout.jsp`** (`302` to `/sastrapwi`). `Logout.jsp` at the root is a 404. Logout is idempotent: a dead session also gets the `302`.
+- **A dead or missing session gets an empty HTTP 404** on protected pages, not a redirect or login form. Expiry detection = empty 404 or login form. **Phase 2 engine must apply this rule to every page.** (Earlier draft only looked for the login form and treated 404 as success; fixed.)
+- **Wrong captcha is reported as "Invalid Register Number or Password"** even with the correct password, so the portal gives no way to tell a wrong captcha from a wrong password. `captcha_attempts` therefore defaults to **1**; raising it retries on that ambiguous rejection and may count toward lockout. `InvalidCredentials` documents the ambiguity.
+- Concurrent sessions for one account: both stay alive. A serialized/restored `Session` works. A made-up cookie gives `SessionExpired`. A solver returning `Cancelled` aborts the login with `Cancelled`. Honest `swi-portal/0.1` User-Agent is accepted.
+- Session lifetime and the lockout threshold were not tested (deliberately: no repeated bad-password attempts on a real account). Treat lockout as unknown; keep the default budget at 1.
+- Visiting the portal root (`/sastrapwi/`) with a live cookie showed the login page, and a later protected request failed; avoid touching the root while holding a session.
+
+## 10. Open questions still to settle (owner phase in brackets)
+
+- Session lifetime and account lockout threshold (untested on purpose) [1]
+- Fetch granularity and duplicate-request handling (G54) [2]
+- Whether any page needs a selection first, uses JSON, or paginates [each page phase]
+- Licence, university-policy disclaimer, release channel [15]
+- Captcha runtime (ONNX vs `tract`), accuracy, retry budget, manual-entry fallback [separate captcha track]
