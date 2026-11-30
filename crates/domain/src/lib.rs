@@ -89,7 +89,7 @@ pub struct FacultyMember {
     pub photo_url: Option<String>,
     /// Absolute URL to the individual profile page (used for lazy detail fetch).
     pub profile_url: String,
-    /// Populated only after [`scrape_faculty_detail`] is called for this member.
+    /// Populated only after `scraper::public::scrape_faculty_detail` is called for this member.
     pub detail: Option<FacultyDetail>,
 }
 

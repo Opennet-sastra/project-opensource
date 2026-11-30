@@ -1,8 +1,13 @@
 [package]
-name = "captcha"
+name = "sastrakit-captcha"
+description = "On-device OCR for SASTRA portal captchas using an embedded ONNX model. Part of sastrakit."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true

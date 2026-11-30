@@ -1,4 +1,4 @@
-# 03 · Ship ONNX Runtime with the app
+# 03 · Ship ONNX Runtime for apps
 
 **Owner:** _unassigned_ · **Area:** `crates/captcha`
 

@@ -15,8 +15,9 @@ need the Android NDK toolchain.
    `cargo-ndk`, then runs:
    ```bash
    rustup target add aarch64-linux-android
-   cargo ndk -t arm64-v8a check --workspace --exclude app
+   cargo ndk -t arm64-v8a check --workspace
    ```
+   `just android` runs the same check locally.
 2. Optionally add `cargo check --target x86_64-pc-windows-msvc` on a
    `windows-latest` runner.
 3. Add `cargo deny check` (the justfile already has a recipe) to catch

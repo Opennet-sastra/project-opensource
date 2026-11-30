@@ -13,6 +13,10 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+repository = "https://github.com/Opennet-sastra/sastrakit"
+homepage = "https://github.com/Opennet-sastra/sastrakit"
+keywords = ["sastra", "student-portal", "scraper", "captcha"]
+categories = ["api-bindings", "web-programming::http-client"]
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -25,8 +29,8 @@ module_name_repetitions = "allow"
 must_use_candidate = "allow"
 
 [workspace.dependencies]
-domain = { path = "crates/domain" }
-captcha = { path = "crates/captcha" }
+domain = { package = "sastrakit-domain", path = "crates/domain" }
+captcha = { package = "sastrakit-captcha", path = "crates/captcha" }
 dioxus = { version = "=0.7.10", features = ["mobile"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["cookies", "gzip", "json", "rustls-tls-webpki-roots"] }
 regex = { version = "=1.13.2" }

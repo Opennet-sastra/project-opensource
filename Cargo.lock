@@ -314,17 +314,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "captcha"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "image",
- "log",
- "ndarray 0.16.1",
- "ort",
-]
-
-[[package]]
 name = "cc"
 version = "1.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1280,10 +1269,6 @@ checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
 ]
-
-[[package]]
-name = "domain"
-version = "0.1.0"
 
 [[package]]
 name = "dpi"
@@ -4263,6 +4248,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "sastrakit-captcha"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "log",
+ "ndarray 0.16.1",
+ "ort",
+]
+
+[[package]]
+name = "sastrakit-domain"
+version = "0.1.0"
+
+[[package]]
+name = "sastrakit-scraper"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "regex",
+ "reqwest",
+ "sastrakit-domain",
+ "scraper",
+ "tokio",
+]
+
+[[package]]
 name = "schannel"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4276,18 +4288,6 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
-
-[[package]]
-name = "scraper"
-version = "0.1.0"
-dependencies = [
- "domain",
- "log",
- "regex",
- "reqwest",
- "scraper 0.22.0",
- "tokio",
-]
 
 [[package]]
 name = "scraper"
@@ -4750,10 +4750,10 @@ name = "swi-portal"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "captcha",
  "chrono",
  "log",
  "reqwest",
+ "sastrakit-captcha",
  "swi-core",
  "tokio",
 ]

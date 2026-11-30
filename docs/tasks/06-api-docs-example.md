@@ -19,12 +19,12 @@ core in about 15 minutes, in any UI stack.
    from stdin, solve the captcha on-device (or print it and ask), log in, and
    print attendance and marks. Initialise `env_logger` so `RUST_LOG=debug`
    works.
-4. Update the root `README.md` with what the project is, the crate diagram
-   (`domain ← scraper/storage/captcha ← sync ← your app`), a quick-start
-   snippet, and a link to the example.
+4. The root `README.md` already has the crate diagram, a quick-start snippet
+   and an API table. Link the example from it and keep the table in sync with
+   the rustdoc.
 
 ## Done when
 
-- [ ] `cargo doc --workspace --exclude app --no-deps` has no warnings
-- [ ] `cargo run -p sync --example cli` works against the real portal
+- [ ] `cargo doc --workspace --no-deps` has no warnings
+- [ ] `cargo run -p sastrakit --example cli` works against the real portal
 - [ ] The README quick-start compiles (use a doctest where possible)

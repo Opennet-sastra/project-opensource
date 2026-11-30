@@ -1,13 +1,14 @@
 # Roadmap
 
-Opennet SASTRA is split into two parts:
+sastrakit is split into two parts:
 
 1. **Core** (this repository): a UI-agnostic Rust library that logs into the
    SASTRA student portal, scrapes portal and public-site data, solves the
    captcha on-device, and caches the results. Anyone can build their own app
-   on top of it.
+   on top of it. This repository contains no UI code.
 2. **Distribution** (separate repository, to be created): our reference app,
-   built on the core with its own UI.
+   built on the core with its own UI. It depends on a tagged release of the
+   core.
 
 ## Principles
 
@@ -72,14 +73,23 @@ Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
       `cargo check --target aarch64-linux-android`
 
 ### Repository split
-- [ ] Create the core repository with history for `domain`, `scraper`,
-      `captcha`, `storage` and `sync`
-- [ ] Remove the Dioxus `app` crate from core
-- [ ] Tag `v0.1.0`
+- [x] Keep this repository as the core and remove the Dioxus `app` crate
+      (its history stays in git for the app repository)
+- [x] Rename the project and crates to `sastrakit` / `sastrakit-*`
+- [ ] Tag `v0.1.0` ([task 09](tasks/09-repo-split.md))
+
+### Bindings for other languages
+- [ ] Add an `ffi` crate with [UniFFI](https://github.com/mozilla/uniffi-rs)
+      bindings for Kotlin, Swift and Python once the API is stable
+- [ ] Decide how async calls cross the FFI boundary (UniFFI async support
+      vs. a blocking wrapper on an internal runtime)
 
 ## Phase 3: distribution app
 
-- [ ] Create the distribution repo and depend on core through a git tag
+Tracked in [task 09](tasks/09-repo-split.md), part B.
+
+- [ ] Create the distribution repo from the old `crates/app` history and
+      depend on core through a git tag
 - [ ] Move the Dioxus UI over and split `main.rs` (~78 KB) into components and views
 - [ ] Bring back the offline campus map (backup of the old
       `feature/college-map` branch is kept outside the repo)
