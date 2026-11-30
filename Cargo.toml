@@ -6,6 +6,7 @@ members = [
     "crates/swi-portal",
     "crates/scraper",
     "crates/captcha",
+    "crates/login-test",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ must_use_candidate = "allow"
 [workspace.dependencies]
 domain = { path = "crates/domain" }
 captcha = { path = "crates/captcha" }
+dioxus = { version = "=0.7.10", features = ["mobile"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["cookies", "gzip", "json", "rustls-tls-webpki-roots"] }
 regex = { version = "=1.13.2" }
 base64 = { version = "=0.22.1" }

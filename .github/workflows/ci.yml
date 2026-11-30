@@ -14,7 +14,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CORE: --workspace
+  # login-test is a Dioxus phone app needing a webview toolchain; built locally.
+  CORE: --workspace --exclude login-test
 
 jobs:
   check:
