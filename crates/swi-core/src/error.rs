@@ -7,7 +7,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 ///
 /// Variants carry enough context to show a useful message without leaking credentials,
 /// cookies or student data: never put those in a `context` or `detail` string.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+///
+/// Serializes (externally tagged) so examples and apps can print or log a result as JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Error, serde::Serialize)]
 #[non_exhaustive]
 pub enum Error {
     /// Connection, DNS, TLS or other transport failure.
