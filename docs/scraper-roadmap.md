@@ -162,7 +162,7 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 |---|---|---|---|---|
 | 0 | Foundations | done | | `swi-core` crate; decisions in section 9 |
 | 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
-| 2 | Engine and helpers | not started | | |
+| 2 | Engine and helpers | done (offline-tested; capture not yet run live) | | `engine`, `parse`, `modules` (`Page`, `PageId` registry); parent portal via `PortalKind`; `capture` / `fetch --offline` examples. See 2026-12-01 log |
 | 3 | Student Profile | not started | | |
 | 4 | Courses | not started | | |
 | 5 | End Semester Assessment | not started | | |
@@ -210,6 +210,73 @@ open questions handed to later phases.
 - Concurrent sessions for one account: both stay alive. A serialized/restored `Session` works. A made-up cookie gives `SessionExpired`. A solver returning `Cancelled` aborts the login with `Cancelled`. Honest `swi-portal/0.1` User-Agent is accepted.
 - Session lifetime and the lockout threshold were not tested (deliberately: no repeated bad-password attempts on a real account). Treat lockout as unknown; keep the default budget at 1.
 - Visiting the portal root (`/sastrapwi/`) with a live cookie showed the login page, and a later protected request failed; avoid touching the root while holding a session.
+
+### 2026-12-01: Phase 2 (engine + helpers) and parent-portal support (branch from `feat/sastrakit-core`)
+
+**Parent portal**
+- `swi_core::PortalKind::{Student, Parent}` (default `Student`) gives `base_url()`, `base_path()`, `home_path()`,
+  `logout_path()`. `PortalClient::new(config)` is unchanged (student); `PortalClient::new_for(kind, config)` and
+  `with_http_for(kind, http, config)` pick the portal. Host pin, read-only guard, pacing and expiry rules are shared.
+- Verified today by an unauthenticated GET of both login pages: `/sastraparentweb/` serves the same `#frmLogin`
+  (`txtRegNumber`, `txtPwd`, `txtPA`, `answer`), the same `stickyImg` captcha and the same `msg-box` error div;
+  cookie `JSESSIONID; Path=/sastraparentweb; Secure; HttpOnly`. Both pages are titled "Parent Web Interface".
+- Parent password is the date of birth `DDMMYYYY`: `Credentials::parent(reg_no, NaiveDate)`.
+- **TO VERIFY (parent):** post-login landing page (guess `usermanager/home.jsp`; login follows the real redirect, so
+  only `check_session` depends on the guess), logout path (guess `usermanager/Logout.jsp`), and whether the page
+  paths match the student registry. Run `SWI_PORTAL=parent ... --example capture` to settle all three.
+
+**Engine rules implemented (`swi_portal::engine`)**
+- Final status checked first: empty 404 or the login form -> `SessionExpired`; 404 with a body or any other
+  unexpected status -> `LayoutChanged`; 401/403, 429, 5xx mapped by the transport.
+- Parsers check markers first (`require_markers`, `require_selector`) -> `LayoutChanged`, never an empty list;
+  `rows_or_empty` gives `Empty`. Outer `Err` only for `Cancelled` / `Configuration` (denylist, logout guard).
+- Body decoding: UTF-8, falling back to ISO-8859-1 (JSP pages without a charset).
+- `fetch` works on a clone of the `Session` (contract: `fetch(&client, &session)`); cookies rotated during a page
+  fetch are not written back (none observed so far).
+- **Caveat:** an empty 404 is also what a non-existent path returns to a dead session, so the capture tool
+  re-checks liveness periodically before trusting "expired".
+
+**Safety changes**
+- Denylist widened and applied on **every redirect hop**: fragments `password`, `grievance`, `leaveapplication`,
+  `studentleave`, `payment`, `paynow`, `onlinepay`, `saverequest`, `save`, `submit`, `delete`, `update`,
+  `insert`, `upload` (`swi_portal::http::is_forbidden_path`). Page fetches and `get_raw` also refuse any path
+  containing `logout`; only `PortalClient::logout` may request it.
+
+**Helpers (`swi_portal::parse`)**: `normalize_text` / `non_blank` (nbsp, zero-width, whitespace, `-`/`NA`
+placeholders), `value_after_label`, `table_cells` / `table_rows` (nested tables excluded, colspan kept),
+`find_table_with_headers`, `column_index`, `parse_date` (`DD-MM-YYYY`, `/`, `.`, ISO, month names, 2-digit years),
+`parse_time`, `parse_time_range`, `parse_number`, `parse_int`, `parse_percentage`, `parse_money_paise` (integer
+paise, no floats), `course_code`, `base_code` (strips a trailing 1-2 letter + 1-3 digit revision suffix after a
+digit: `CSE307R01` -> `CSE307`).
+
+**Module template**: `swi_portal::modules` docs. Each module implements `Page` (`ID`, `Output`, pure `parse`) and
+exposes `parse(html)` + `fetch(&client, &session)` (`client.fetch::<P>(session)`); one line in `PARSERS` in
+`examples/fetch.rs` wires it into the example. No page module is implemented yet (no real HTML available in this
+session; selectors must come from captures).
+
+**Registry (`PageId`)**, paths relative to the base, **all unconfirmed except `home`**: home
+`usermanager/home.jsp`; resources 3 hostel, 4 course history, 7 attendance, 22 internal marks, 23 exam schedule,
+25 absent hours, 28 grades (`resource/StudentDetailsResources.jsp?resourceid=N`); timetable
+`academy/frmStudentTimetable.jsp`; fee dues `accounts/FeedueIndex.jsp`, `accounts/Feedue.jsp?arg=1|2`;
+`studentHourWiseAttendance.jsp`, `StudentCourseLogDetails.jsp`, `studentInternalMarkDetails.jsp`,
+`HostelAttendance.jsp`, `StudentCourseRegistrationIndex.jsp`. `capture_paths()` adds resource ids 1..=30 and the
+`usermanager/`-prefixed variant of every path (the sidebar lives in `usermanager/home.jsp`, so relative links may
+resolve there).
+
+**Manual verification tools**
+- `capture`: env `SWI_PORTAL`, `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`, `ORT_DYLIB_PATH`; writes raw HTML plus
+  `index.tsv` (path, status, state, bytes, file) to `$SASTRAKIT_CAPTURE_DIR` (default
+  `~/.sastrakit-captures/<portal>/`, mode 0700). Prints path / status / bytes / state / title + table + form counts;
+  never bodies or secrets. OCR via ONNX Runtime (`ORT_DYLIB_PATH`); if it cannot load, the captcha PNG is saved in
+  the capture dir and the answer is read from stdin (`SWI_CAPTCHA=manual` forces this).
+- `fetch -- --offline <dir> [page|all|list]`: parses captured files through the same validation; primary path for
+  page development. `fetch -- [page|all]` logs in only if a requested page has a parser.
+
+**Open / TO VERIFY (next session, needs a live run of `capture`)**
+- Which registry paths exist (root vs `usermanager/` prefix) and what resource ids 1..=30 hold.
+- Parent landing page, logout path and page paths (see above).
+- Whether any page rotates `JSESSIONID` during a fetch (engine currently discards rotations).
+- G54 (fetch granularity / duplicate requests) stays open until captures show which pages overlap.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 
