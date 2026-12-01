@@ -1,34 +1,73 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use swi_core::{
-    ClientConfig, Error, HttpClient, HttpMethod, HttpRequest, HttpResponse, Result, Session,
+    ClientConfig, Error, HttpClient, HttpMethod, HttpRequest, HttpResponse, PortalKind, Result,
+    Session,
 };
 use tokio::sync::Mutex;
 
 /// The only host credentials and cookies are ever sent to.
 pub const HOST: &str = "webstream.sastra.edu";
-/// Root of the student portal.
-pub const BASE_URL: &str = "https://webstream.sastra.edu/sastrapwi/";
+/// Root of the student portal (same as `PortalKind::Student.base_url()`).
+pub const BASE_URL: &str = PortalKind::Student.base_url();
 
 const MAX_REDIRECTS: usize = 5;
 
-/// Page names that change server state. `get` refuses them even if a caller asks.
-const FORBIDDEN_PATHS: &[&str] = &[
-    "changepassword",
-    "forgetpassword",
-    "savegrievance",
+/// Fragments of page names that change server state or start a user-only action. A request
+/// whose URL (lower-cased, on any redirect hop) contains one of these is refused, even if a
+/// caller asks. Deliberately broad: a false positive only costs one page, a false negative could
+/// submit a grievance, a leave request or a payment.
+///
+/// Logout is not listed here (the client's `logout` uses it); page fetches refuse it separately.
+pub const FORBIDDEN_PATH_FRAGMENTS: &[&str] = &[
+    // password change / reset (`ChangePassword.jsp`, `usermanager/ForgetPassword.jsp`)
+    "password",
+    // grievance read+submit page and its save handler (`academy/StudentsGrievances.jsp`)
+    "grievance",
+    // leave applications (`HostelStudentLeaveApplication.jsp`)
+    "leaveapplication",
+    "studentleave",
+    // payments
+    "payment",
+    "paynow",
+    "onlinepay",
+    // generic mutation handlers (`funSaveRequest`, ...)
     "saverequest",
+    "save",
+    "submit",
+    "delete",
+    "update",
+    "insert",
+    "upload",
 ];
 
+/// True when `url_or_path` names a page the crate must never request.
+pub fn is_forbidden_path(url_or_path: &str) -> bool {
+    let lowered = url_or_path.to_ascii_lowercase();
+    FORBIDDEN_PATH_FRAGMENTS.iter().any(|p| lowered.contains(p))
+}
+
+fn refuse_forbidden(url: &str) -> Result<()> {
+    if is_forbidden_path(url) {
+        Err(Error::Configuration(
+            "refusing to request a state-changing page".into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 pub(crate) struct Transport {
+    kind: PortalKind,
     http: Arc<dyn HttpClient>,
     config: ClientConfig,
     last_request: Mutex<Option<Instant>>,
 }
 
 impl Transport {
-    pub(crate) fn new(http: Arc<dyn HttpClient>, config: ClientConfig) -> Self {
+    pub(crate) fn new(kind: PortalKind, http: Arc<dyn HttpClient>, config: ClientConfig) -> Self {
         Self {
+            kind,
             http,
             config,
             last_request: Mutex::new(None),
@@ -39,16 +78,20 @@ impl Transport {
         &self.config
     }
 
-    /// Read-only GET of a path relative to [`BASE_URL`]. Follows redirects manually (host
-    /// re-checked on every hop), stores rotated cookies in `session`, retries transient failures.
+    pub(crate) fn kind(&self) -> PortalKind {
+        self.kind
+    }
+
+    fn base_url(&self) -> &'static str {
+        self.kind.base_url()
+    }
+
+    /// Read-only GET of a path relative to the portal's base URL. Follows redirects manually
+    /// (host pin and denylist re-checked on every hop), stores rotated cookies in `session`,
+    /// retries transient failures.
     pub(crate) async fn get(&self, path: &str, session: &mut Session) -> Result<HttpResponse> {
-        let url = resolve(BASE_URL, path)?;
-        let lowered = url.to_ascii_lowercase();
-        if FORBIDDEN_PATHS.iter().any(|p| lowered.contains(p)) {
-            return Err(Error::Configuration(
-                "refusing to request a state-changing page".into(),
-            ));
-        }
+        let url = resolve(self.base_url(), path)?;
+        refuse_forbidden(&url)?;
         let retry = &self.config.retry;
         let mut attempt = 1;
         loop {
@@ -74,11 +117,11 @@ impl Transport {
     ) -> Result<HttpResponse> {
         let mut headers = base_headers(session);
         headers.push(("origin".into(), format!("https://{HOST}")));
-        headers.push(("referer".into(), BASE_URL.into()));
+        headers.push(("referer".into(), self.base_url().into()));
         let response = self
             .send_once(HttpRequest {
                 method: HttpMethod::Post,
-                url: BASE_URL.into(),
+                url: self.base_url().into(),
                 headers,
                 form,
             })
@@ -95,7 +138,7 @@ impl Transport {
         let mut url = start.to_owned();
         for _ in 0..=MAX_REDIRECTS {
             let mut headers = base_headers(session);
-            headers.push(("referer".into(), BASE_URL.into()));
+            headers.push(("referer".into(), self.base_url().into()));
             let response = self
                 .send_once(HttpRequest {
                     method: HttpMethod::Get,
@@ -110,6 +153,7 @@ impl Transport {
                     status: Some(response.status),
                 })?;
                 url = resolve(&url, location)?;
+                refuse_forbidden(&url)?;
                 continue;
             }
             return check_status(response);
@@ -238,6 +282,43 @@ mod tests {
         assert!(resolve(BASE_URL, "usermanager/home.jsp").is_ok());
         assert!(resolve(BASE_URL, "https://evil.example/").is_err());
         assert!(resolve(BASE_URL, "//evil.example/").is_err());
+    }
+
+    #[test]
+    fn denylist_blocks_state_changing_pages() {
+        for path in [
+            "ChangePassword.jsp?hdnPageAction=0",
+            "usermanager/ForgetPassword.jsp",
+            "academy/StudentsGrievances.jsp",
+            "HostelStudentLeaveApplication.jsp",
+            "accounts/OnlinePayment.jsp",
+            "SaveRequest.jsp",
+            "x.jsp?action=submit",
+        ] {
+            assert!(is_forbidden_path(path), "{path} should be refused");
+        }
+        for path in [
+            "usermanager/home.jsp",
+            "resource/StudentDetailsResources.jsp?resourceid=7",
+            "academy/frmStudentTimetable.jsp",
+            "accounts/Feedue.jsp?arg=1",
+            "StudentCourseRegistrationIndex.jsp",
+            "HostelAttendance.jsp",
+        ] {
+            assert!(!is_forbidden_path(path), "{path} should be allowed");
+        }
+    }
+
+    #[test]
+    fn resolves_against_each_portal() {
+        assert_eq!(
+            resolve(PortalKind::Parent.base_url(), "usermanager/home.jsp").unwrap(),
+            "https://webstream.sastra.edu/sastraparentweb/usermanager/home.jsp"
+        );
+        assert_eq!(
+            resolve(PortalKind::Student.base_url(), "stickyImg?ms=0").unwrap(),
+            "https://webstream.sastra.edu/sastrapwi/stickyImg?ms=0"
+        );
     }
 
     #[test]

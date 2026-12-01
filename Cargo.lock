@@ -4754,6 +4754,9 @@ dependencies = [
  "log",
  "reqwest",
  "sastrakit-captcha",
+ "scraper",
+ "serde",
+ "serde_json",
  "swi-core",
  "tokio",
 ]

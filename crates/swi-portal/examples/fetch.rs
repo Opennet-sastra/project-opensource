@@ -1,0 +1,181 @@
+//! Run the implemented page parsers and print the results as pretty JSON.
+//!
+//! **Offline (primary path for page development):** parse HTML saved by the `capture` example.
+//! No network, no login.
+//!
+//! ```text
+//! cargo run -p swi-portal --example fetch -- --offline ~/.sastrakit-captures/student [page|all]
+//! ```
+//!
+//! **Live:** log in and fetch through the engine (same env as `capture`: `SWI_PORTAL`,
+//! `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`, `ORT_DYLIB_PATH`, `SWI_CAPTCHA=manual`).
+//!
+//! ```text
+//! ORT_DYLIB_PATH=/path/to/libonnxruntime.so \
+//! SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example fetch -- [page|all]
+//! ```
+//!
+//! `page` is a `PageId` name (`home`, `attendance`, ...); `list` prints the registry and which
+//! pages have a parser. Live mode logs in only if a requested page has a parser.
+//!
+//! Adding a page module: add one line to [`PARSERS`].
+
+mod common;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use swi_portal::{
+    engine,
+    modules::{capture_file_name, Page},
+    ClientConfig, FetchResult, PageId, PortalClient,
+};
+
+type Parser = fn(&str) -> FetchResult<Value>;
+
+/// Implemented page modules. One entry per module: `(PageId::X, erased::<x::X>)`.
+const PARSERS: &[(PageId, Parser)] = &[];
+
+/// Run a typed page parser and turn its output into JSON.
+#[allow(dead_code)] // used as soon as the first module is registered in PARSERS
+fn erased<P: Page>(html: &str) -> FetchResult<Value>
+where
+    P::Output: Serialize,
+{
+    P::parse(html).map(|v| serde_json::to_value(v).expect("page output serializes"))
+}
+
+fn parser_for(id: PageId) -> Option<Parser> {
+    PARSERS.iter().find(|(p, _)| *p == id).map(|(_, f)| *f)
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let offline = match args.iter().position(|a| a == "--offline") {
+        Some(i) => {
+            if i + 1 >= args.len() {
+                exit("usage: fetch --offline <capture-dir> [page|all|list]");
+            }
+            let dir = PathBuf::from(args.remove(i + 1));
+            args.remove(i);
+            Some(dir)
+        }
+        None => None,
+    };
+    let selector = args.first().map_or("all", String::as_str);
+    if selector == "list" {
+        print_list();
+        return;
+    }
+    let pages: Vec<PageId> = if selector == "all" {
+        PageId::ALL.to_vec()
+    } else {
+        match PageId::from_name(selector) {
+            Some(p) => vec![p],
+            None => exit(&format!("unknown page `{selector}`; try `list`")),
+        }
+    };
+    match offline {
+        Some(dir) => run_offline(&dir, &pages),
+        None => run_live(&pages).await,
+    }
+}
+
+fn print_list() {
+    println!("{:<24} {:<8} path", "page", "parser");
+    for id in PageId::ALL {
+        let has = if parser_for(*id).is_some() {
+            "yes"
+        } else {
+            "-"
+        };
+        println!("{:<24} {has:<8} {}", id.name(), id.path());
+    }
+}
+
+/// Parse captured files. The engine's validation runs exactly as it would live (status 200).
+fn run_offline(dir: &Path, pages: &[PageId]) {
+    let mut out = Vec::new();
+    for id in pages {
+        let candidates = [
+            capture_file_name(id.path()),
+            capture_file_name(&format!("usermanager/{}", id.path())),
+        ];
+        let found = candidates.iter().map(|f| dir.join(f)).find(|p| p.is_file());
+        let Some(file) = found else {
+            out.push(json!({ "page": id.name(), "file": null, "result": "no capture" }));
+            continue;
+        };
+        let bytes = match std::fs::read(&file) {
+            Ok(b) => b,
+            Err(e) => exit(&format!("cannot read {}: {e}", file.display())),
+        };
+        let file_name = file.file_name().map(|f| f.to_string_lossy().into_owned());
+        let result = if let Some(parse) = parser_for(*id) {
+            serde_json::to_value(engine::parse_validated(id.name(), 200, &bytes, parse))
+                .expect("result serializes")
+        } else {
+            // No parser yet: still report what the engine's validation says about the file.
+            let validation = match engine::validate_parts(id.name(), 200, &bytes) {
+                Ok(_) => json!("valid page, no parser yet"),
+                Err(e) => serde_json::to_value(e).expect("error serializes"),
+            };
+            json!({ "bytes": bytes.len(), "validation": validation })
+        };
+        out.push(json!({ "page": id.name(), "file": file_name, "result": result }));
+    }
+    print_json(&Value::Array(out));
+}
+
+async fn run_live(pages: &[PageId]) {
+    let runnable: Vec<(PageId, Parser)> = pages
+        .iter()
+        .filter_map(|id| parser_for(*id).map(|p| (*id, p)))
+        .collect();
+    if runnable.is_empty() {
+        println!("no parser implemented yet for the requested page(s); not logging in.");
+        println!(
+            "capture pages with the `capture` example, then develop parsers with --offline.\n"
+        );
+        print_list();
+        return;
+    }
+    let kind = common::portal_kind().unwrap_or_else(|e| exit(&e));
+    let creds = common::credentials(kind).unwrap_or_else(|e| exit(&e));
+    let client = PortalClient::new_for(kind, ClientConfig::default())
+        .unwrap_or_else(|e| exit(&format!("client: {e}")));
+    let solver = common::HybridSolver::new(std::env::temp_dir().join("swi-portal-captcha"));
+    let session = match client.login(&creds, &solver).await {
+        Ok(s) => s,
+        Err(e) => exit(&format!("login failed: {e}")),
+    };
+    drop(creds);
+    let mut out = Vec::new();
+    for (id, parse) in runnable {
+        let result = match client
+            .fetch_path(&session, id.name(), id.path(), parse)
+            .await
+        {
+            Ok(r) => serde_json::to_value(r).expect("result serializes"),
+            Err(e) => json!({ "call_error": e }),
+        };
+        out.push(json!({ "page": id.name(), "result": result }));
+    }
+    print_json(&Value::Array(out));
+    if let Err(e) = client.logout(&session).await {
+        eprintln!("logout: {e}");
+    }
+}
+
+fn print_json(value: &Value) {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).expect("JSON prints")
+    );
+}
+
+fn exit(msg: &str) -> ! {
+    eprintln!("{msg}");
+    std::process::exit(2)
+}
