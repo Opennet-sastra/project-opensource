@@ -168,7 +168,11 @@ pub(crate) async fn fetch_page(client: &Client, url: &str) -> Result<String, Dom
 
     let status = response.status();
     if !status.is_success() {
-        return Err(DomainError::Network(format!("GET {url}: HTTP {status}")));
+        // The server answered, so this is not a connectivity problem.
+        return Err(DomainError::Http {
+            status: status.as_u16(),
+            detail: format!("GET {url}: HTTP {status}"),
+        });
     }
 
     let body = response

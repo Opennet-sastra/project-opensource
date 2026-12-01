@@ -5,7 +5,13 @@
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DomainError {
+    /// The request never got an answer (connection, DNS, TLS, timeout).
     Network(String),
+    /// The server answered with a non-success HTTP status (it is reachable).
+    Http {
+        status: u16,
+        detail: String,
+    },
     Parse(String),
     Other(String),
 }
@@ -14,6 +20,7 @@ impl std::fmt::Display for DomainError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Network(msg) => write!(f, "Network error: {msg}"),
+            Self::Http { detail, .. } => write!(f, "HTTP error: {detail}"),
             Self::Parse(msg) => write!(f, "Parse error: {msg}"),
             Self::Other(msg) => write!(f, "{msg}"),
         }
