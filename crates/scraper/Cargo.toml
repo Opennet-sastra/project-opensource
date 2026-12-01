@@ -14,7 +14,13 @@ workspace = true
 
 [dependencies]
 domain = { workspace = true }
-reqwest = { workspace = true }
+# `native-tls-vendored`: www.sastra.edu only offers TLS 1.2 suites that rustls
+# does not implement (RSA key exchange / ECDHE+CBC). The public-site client uses
+# native-tls (OpenSSL built from source on Linux/Android, SChannel on Windows,
+# Security.framework on Apple). The portal (`swi-portal`) stays on rustls and
+# must select it explicitly with `.use_rustls_tls()`. See
+# docs/tasks/01-public-site-tls.md.
+reqwest = { workspace = true, features = ["native-tls-vendored"] }
 regex = { workspace = true }
 log = { workspace = true }
 html_scraper = { workspace = true }
