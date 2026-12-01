@@ -60,6 +60,14 @@
 
 use swi_core::FetchResult;
 
+// ── attendance + hostel pages (resources 3, 7, 15, 25) ──────────────────────
+pub mod absent_hours;
+pub mod attendance;
+pub mod empty_state;
+pub mod hostel;
+pub mod mentor_meetings;
+// ── end attendance + hostel pages ───────────────────────────────────────────
+
 /// A parsed portal page. Implemented by every page module; see the [module docs](self) for the
 /// template.
 pub trait Page {
@@ -115,6 +123,9 @@ pub enum PageId {
     HostelAttendance,
     /// Course registration (current-semester courses).
     CourseRegistration,
+    // ── attendance + hostel additions ──
+    /// Mentor meeting details (resource 15).
+    MentorMeetings,
 }
 
 /// Path of the generic resource dispatcher page (`getStudentDetails(N)` in the sidebar).
@@ -148,6 +159,8 @@ impl PageId {
         Self::Hostel,
         Self::HostelAttendance,
         Self::CourseLog,
+        // attendance + hostel additions
+        Self::MentorMeetings,
     ];
 
     /// Path relative to the portal base.
@@ -170,6 +183,8 @@ impl PageId {
             Self::InternalMarkDetails => "studentInternalMarkDetails.jsp",
             Self::HostelAttendance => "HostelAttendance.jsp",
             Self::CourseRegistration => "StudentCourseRegistrationIndex.jsp",
+            // attendance + hostel additions
+            Self::MentorMeetings => "resource/StudentDetailsResources.jsp?resourceid=15",
         }
     }
 
@@ -193,6 +208,8 @@ impl PageId {
             Self::InternalMarkDetails => "internal_mark_details",
             Self::HostelAttendance => "hostel_attendance",
             Self::CourseRegistration => "course_registration",
+            // attendance + hostel additions
+            Self::MentorMeetings => "mentor_meetings",
         }
     }
 
@@ -218,10 +235,16 @@ impl PageId {
 /// * for each of those not already under `usermanager/`, the `usermanager/`-prefixed variant
 ///   (the sidebar lives in `usermanager/home.jsp`, so relative links may resolve there).
 ///
-/// All are plain GETs of read pages; the transport denylist still applies to each.
+/// All are plain GETs of read pages; denylisted resource ids
+/// ([`FORBIDDEN_RESOURCE_IDS`](crate::http::FORBIDDEN_RESOURCE_IDS), e.g. the counseling request
+/// form) are skipped, and the transport denylist still applies to each.
 pub fn capture_paths() -> Vec<String> {
     let mut base: Vec<String> = PageId::ALL.iter().map(|p| p.path().to_owned()).collect();
-    base.extend(CAPTURE_RESOURCE_IDS.map(resource_path));
+    base.extend(
+        CAPTURE_RESOURCE_IDS
+            .filter(|id| !crate::http::FORBIDDEN_RESOURCE_IDS.contains(id))
+            .map(resource_path),
+    );
     let mut out: Vec<String> = Vec::new();
     for p in base {
         for candidate in [
@@ -294,6 +317,10 @@ mod tests {
             assert!(paths.iter().any(|p| p == id.path()));
         }
         assert!(paths.contains(&resource_path(30)));
+        assert!(
+            !paths.contains(&resource_path(8)),
+            "counseling request form"
+        );
         assert!(paths.contains(&format!("usermanager/{}", resource_path(1))));
         assert!(!paths.contains(&"usermanager/usermanager/home.jsp".to_owned()));
     }

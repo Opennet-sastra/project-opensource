@@ -41,10 +41,28 @@ pub const FORBIDDEN_PATH_FRAGMENTS: &[&str] = &[
     "upload",
 ];
 
+/// Ids on the resource dispatcher page (`StudentDetailsResources.jsp?resourceid=N`) that are
+/// forms, not read pages, and must never be requested:
+///
+/// * `8`: counseling request form (student portal).
+pub const FORBIDDEN_RESOURCE_IDS: &[u32] = &[8];
+
 /// True when `url_or_path` names a page the crate must never request.
 pub fn is_forbidden_path(url_or_path: &str) -> bool {
     let lowered = url_or_path.to_ascii_lowercase();
     FORBIDDEN_PATH_FRAGMENTS.iter().any(|p| lowered.contains(p))
+        || resource_id(&lowered).is_some_and(|id| FORBIDDEN_RESOURCE_IDS.contains(&id))
+}
+
+/// The `resourceid` query value of a (lower-cased) URL, if any. Exact number match, so `8`
+/// does not catch `80`.
+fn resource_id(lowered: &str) -> Option<u32> {
+    let start = lowered.find("resourceid=")? + "resourceid=".len();
+    let digits: String = lowered[start..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
 }
 
 fn refuse_forbidden(url: &str) -> Result<()> {
@@ -294,6 +312,8 @@ mod tests {
             "accounts/OnlinePayment.jsp",
             "SaveRequest.jsp",
             "x.jsp?action=submit",
+            "resource/StudentDetailsResources.jsp?resourceid=8",
+            "resource/StudentDetailsResources.jsp?resourceid=08&x=1",
         ] {
             assert!(is_forbidden_path(path), "{path} should be refused");
         }
@@ -304,6 +324,8 @@ mod tests {
             "accounts/Feedue.jsp?arg=1",
             "StudentCourseRegistrationIndex.jsp",
             "HostelAttendance.jsp",
+            "resource/StudentDetailsResources.jsp?resourceid=80",
+            "resource/StudentDetailsResources.jsp?resourceid=18",
         ] {
             assert!(!is_forbidden_path(path), "{path} should be allowed");
         }

@@ -5,4 +5,6 @@ mod transport;
 
 pub use reqwest_client::ReqwestClient;
 pub(crate) use transport::Transport;
-pub use transport::{is_forbidden_path, BASE_URL, FORBIDDEN_PATH_FRAGMENTS, HOST};
+pub use transport::{
+    is_forbidden_path, BASE_URL, FORBIDDEN_PATH_FRAGMENTS, FORBIDDEN_RESOURCE_IDS, HOST,
+};

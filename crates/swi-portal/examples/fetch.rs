@@ -27,17 +27,26 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use swi_portal::{
     engine,
-    modules::{capture_file_name, Page},
+    modules::{absent_hours, attendance, capture_file_name, hostel, mentor_meetings, Page},
     ClientConfig, FetchResult, PageId, PortalClient,
 };
 
 type Parser = fn(&str) -> FetchResult<Value>;
 
 /// Implemented page modules. One entry per module: `(PageId::X, erased::<x::X>)`.
-const PARSERS: &[(PageId, Parser)] = &[];
+const PARSERS: &[(PageId, Parser)] = &[
+    // ── attendance + hostel ──
+    (PageId::Attendance, erased::<attendance::Attendance>),
+    (PageId::AbsentHours, erased::<absent_hours::AbsentHours>),
+    (PageId::Hostel, erased::<hostel::Hostel>),
+    (
+        PageId::MentorMeetings,
+        erased::<mentor_meetings::MentorMeetings>,
+    ),
+    // ── end attendance + hostel ──
+];
 
 /// Run a typed page parser and turn its output into JSON.
-#[allow(dead_code)] // used as soon as the first module is registered in PARSERS
 fn erased<P: Page>(html: &str) -> FetchResult<Value>
 where
     P::Output: Serialize,
