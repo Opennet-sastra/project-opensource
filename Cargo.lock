@@ -4342,6 +4342,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sastrakit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "log",
+ "sastrakit-captcha",
+ "sastrakit-storage",
+ "serde",
+ "serde_json",
+ "swi-core",
+ "swi-portal",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "sastrakit-captcha"
 version = "0.1.0"
 dependencies = [
