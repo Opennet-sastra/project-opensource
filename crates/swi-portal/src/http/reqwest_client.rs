@@ -17,6 +17,9 @@ impl ReqwestClient {
         user_agent: &str,
     ) -> Result<Self, Error> {
         let inner = reqwest::Client::builder()
+            // Pin rustls: another crate in the build (the public-site scraper) enables
+            // reqwest's native-tls, which would otherwise become the default backend.
+            .use_rustls_tls()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(connect_timeout)
             .timeout(request_timeout)
