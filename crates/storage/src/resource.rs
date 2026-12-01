@@ -149,6 +149,8 @@ pub enum SyncFailure {
     AuthError,
     NetworkError,
     PortalDown,
+    /// No implementation can sync this resource yet (schema 2+).
+    Unsupported,
 }
 
 impl SyncFailure {
@@ -159,6 +161,7 @@ impl SyncFailure {
             SyncFailure::AuthError => "auth_error",
             SyncFailure::NetworkError => "network_error",
             SyncFailure::PortalDown => "portal_down",
+            SyncFailure::Unsupported => "unsupported",
         }
     }
 }

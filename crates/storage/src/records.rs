@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct StudentRecord {
     pub reg_number: String,
-    pub name: String,
+    /// `None` keeps the stored name (e.g. right after login, before the
+    /// profile page has been synced).
+    pub name: Option<String>,
     pub program: Option<String>,
     pub school: Option<String>,
     pub department: Option<String>,

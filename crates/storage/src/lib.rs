@@ -10,7 +10,7 @@
 //! let store = Store::open_in_memory()?;
 //! let me = store.upsert_student(&StudentRecord {
 //!     reg_number: "123456789".into(),
-//!     name: "A Student".into(),
+//!     name: Some("A Student".into()),
 //!     current_semester: Some(5),
 //!     ..Default::default()
 //! })?;

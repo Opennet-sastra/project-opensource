@@ -14,7 +14,8 @@ pub struct StudentId(pub i64);
 pub struct Student {
     pub id: StudentId,
     pub reg_number: String,
-    pub name: String,
+    /// `None` until the profile has been synced.
+    pub name: Option<String>,
     pub program: Option<String>,
     pub school: Option<String>,
     pub department: Option<String>,

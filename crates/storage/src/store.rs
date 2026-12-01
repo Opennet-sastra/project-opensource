@@ -13,7 +13,10 @@ use crate::util::{now, query_vec};
 use crate::views::{Student, StudentId};
 
 /// Embedded migrations; index `i` upgrades `user_version` from `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_init.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_init.sql"),
+    include_str!("../migrations/0002_sessions_unsupported.sql"),
+];
 
 /// Schema version this build writes (`PRAGMA user_version`).
 #[allow(clippy::cast_possible_wrap)]
@@ -116,14 +119,17 @@ impl Store {
 
     // ---------------------------------------------------------------- students
 
-    /// Insert or update a student by registration number. Optional fields that
-    /// are `None` keep their stored value, so a partial profile never erases data.
+    /// Insert or update a student by registration number. Fields that are
+    /// `None` (including `name`) keep their stored value, so a partial profile,
+    /// such as the bare register number known right after login, never erases
+    /// data. A new student without a name is stored with an empty name, which
+    /// reads back as `None`.
     pub fn upsert_student(&self, s: &StudentRecord) -> Result<StudentId> {
         let id = self.conn().query_row(
             "INSERT INTO students (reg_number, name, program, school, department, current_semester, residence)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             VALUES (?1, coalesce(?2, ''), ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (reg_number) DO UPDATE SET
-                 name             = excluded.name,
+                 name             = coalesce(?2, name),
                  program          = coalesce(excluded.program, program),
                  school           = coalesce(excluded.school, school),
                  department       = coalesce(excluded.department, department),
@@ -150,25 +156,31 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT id, reg_number, name, program, school, department, current_semester, residence, updated_at
-                 FROM students WHERE reg_number = ?1",
+                &format!("{STUDENT_SELECT} WHERE reg_number = ?1"),
                 [reg_number],
-                |r| {
-                    let residence: Option<String> = r.get(7)?;
-                    Ok(Student {
-                        id: StudentId(r.get(0)?),
-                        reg_number: r.get(1)?,
-                        name: r.get(2)?,
-                        program: r.get(3)?,
-                        school: r.get(4)?,
-                        department: r.get(5)?,
-                        current_semester: r.get(6)?,
-                        residence: residence.as_deref().and_then(Residence::from_name),
-                        updated_at: r.get(8)?,
-                    })
-                },
+                student_from_row,
             )
             .optional()?)
+    }
+
+    /// Every stored student, most recently updated first. The app model is
+    /// one account per database (logging in as someone else wipes first), so
+    /// this normally has at most one entry.
+    pub fn students(&self) -> Result<Vec<Student>> {
+        let conn = self.conn();
+        query_vec(
+            &conn,
+            &format!("{STUDENT_SELECT} ORDER BY updated_at DESC, id DESC"),
+            [],
+            student_from_row,
+        )
+    }
+
+    /// The signed-in student: the most recently updated one, if any. Lets an
+    /// app restore its account at launch without keeping the register number
+    /// elsewhere.
+    pub fn current_student(&self) -> Result<Option<Student>> {
+        Ok(self.students()?.into_iter().next())
     }
 
     // ------------------------------------------------------------- sync state
@@ -242,7 +254,10 @@ impl Store {
                     };
                 };
                 let ok = matches!(status.as_deref(), Some("ok" | "empty"));
+                let unsupported = status.as_deref() == Some(SyncFailure::Unsupported.as_str());
                 let freshness = match success {
+                    // Nothing can sync it yet: that is "no data", not a failure to show.
+                    None if unsupported => Freshness::Never,
                     _ if !ok && attempt.is_some() => Freshness::Failed,
                     None => Freshness::Never,
                     Some(t) if now - t > resource.stale_after_secs() => Freshness::Stale,
@@ -324,6 +339,25 @@ impl Store {
             params![student.0, resource.as_str(), now()],
         )?)
     }
+}
+
+const STUDENT_SELECT: &str =
+    "SELECT id, reg_number, nullif(name, ''), program, school, department, \
+     current_semester, residence, updated_at FROM students";
+
+fn student_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Student> {
+    let residence: Option<String> = r.get(7)?;
+    Ok(Student {
+        id: StudentId(r.get(0)?),
+        reg_number: r.get(1)?,
+        name: r.get(2)?,
+        program: r.get(3)?,
+        school: r.get(4)?,
+        department: r.get(5)?,
+        current_semester: r.get(6)?,
+        residence: residence.as_deref().and_then(Residence::from_name),
+        updated_at: r.get(8)?,
+    })
 }
 
 /// Per-connection settings.

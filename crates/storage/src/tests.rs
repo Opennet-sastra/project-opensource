@@ -14,7 +14,7 @@ fn setup() -> (Store, StudentId) {
     let id = store
         .upsert_student(&StudentRecord {
             reg_number: "123456789".into(),
-            name: "Test Student".into(),
+            name: Some("Test Student".into()),
             current_semester: Some(5),
             residence: Some(Residence::Hosteler),
             ..Default::default()
@@ -79,7 +79,7 @@ fn file_db_reopens_and_uses_wal() {
         store
             .upsert_student(&StudentRecord {
                 reg_number: "1".into(),
-                name: "x".into(),
+                name: Some("x".into()),
                 ..Default::default()
             })
             .unwrap();
@@ -117,13 +117,13 @@ fn upsert_student_keeps_optional_fields() {
     let again = store
         .upsert_student(&StudentRecord {
             reg_number: "123456789".into(),
-            name: "Renamed".into(),
+            name: Some("Renamed".into()),
             ..Default::default()
         })
         .unwrap();
     assert_eq!(again, s);
     let st = store.student("123456789").unwrap().unwrap();
-    assert_eq!(st.name, "Renamed");
+    assert_eq!(st.name.as_deref(), Some("Renamed"));
     assert_eq!(st.current_semester, Some(5));
     assert_eq!(st.residence, Some(Residence::Hosteler));
 }
@@ -798,4 +798,122 @@ fn semester_scope_keeps_other_semesters() {
     let marks = store.internal_marks(s).unwrap();
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].course_code, "NEW201R01");
+}
+
+// ------------------------------------------------------------ schema 2
+
+#[test]
+fn migration_0002_keeps_v1_rows_and_widens_checks() {
+    let dir = std::env::temp_dir().join(format!("sastrakit-storage-v1-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("db.sqlite");
+    {
+        // A database written by a schema-1 build.
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.pragma_update(None, "foreign_keys", "ON").unwrap();
+        conn.execute_batch(include_str!("../migrations/0001_init.sql"))
+            .unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute_batch(
+            "INSERT INTO students (id, reg_number, name) VALUES (7, '1', 'x');
+             INSERT INTO credentials (student_id, kind, ciphertext, nonce, key_alias)
+                 VALUES (7, 'student_password', x'01', x'02', 'k');
+             INSERT INTO sync_state (student_id, resource, last_status, content_hash)
+                 VALUES (7, 'grades', 'ok', 'h');",
+        )
+        .unwrap();
+        // The old CHECK refuses the new values.
+        assert!(conn
+            .execute("UPDATE sync_state SET last_status = 'unsupported'", [])
+            .is_err());
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 2);
+    let s = StudentId(7);
+    assert_eq!(count(&store, "credentials"), 1);
+    let hash: String = store
+        .conn()
+        .query_row("SELECT content_hash FROM sync_state", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(hash, "h");
+    // Indexes are back: a second public row for the same resource is refused.
+    store
+        .record_sync_failure(None, Resource::Calendar, SyncFailure::Unsupported, "x")
+        .unwrap();
+    assert!(store
+        .conn()
+        .execute(
+            "INSERT INTO sync_state (student_id, resource) VALUES (NULL, 'calendar')",
+            []
+        )
+        .is_err());
+    store
+        .store_credential(s, CredentialKind::StudentSession, b"{}", &XorVault)
+        .unwrap();
+    // Cascade still works after the rebuild.
+    store.conn().execute("DELETE FROM students", []).unwrap();
+    assert_eq!(count(&store, "credentials"), 0);
+    drop(store);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn unsupported_is_recorded_but_reads_as_never() {
+    let (store, s) = setup();
+    store
+        .record_sync_failure(Some(s), Resource::Hostel, SyncFailure::Unsupported, "none")
+        .unwrap();
+    let st = store
+        .sync_status(s)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.resource == Resource::Hostel)
+        .unwrap();
+    assert_eq!(st.last_status.as_deref(), Some("unsupported"));
+    assert!(st.last_attempt_at.is_some());
+    assert_eq!(st.freshness, Freshness::Never);
+}
+
+#[test]
+fn session_kinds_round_trip_and_are_wiped() {
+    let (store, s) = setup();
+    for kind in [
+        CredentialKind::StudentSession,
+        CredentialKind::ParentSession,
+    ] {
+        store
+            .store_credential(s, kind, b"{\"cookies\":{}}", &XorVault)
+            .unwrap();
+        let back = store.load_credential(s, kind, &XorVault).unwrap().unwrap();
+        assert_eq!(&back[..], b"{\"cookies\":{}}");
+    }
+    assert!(store
+        .delete_credential(s, CredentialKind::ParentSession)
+        .unwrap());
+    store.wipe().unwrap();
+    assert_eq!(count(&store, "credentials"), 0);
+}
+
+#[test]
+fn upsert_without_name_keeps_the_stored_name() {
+    let store = Store::open_in_memory().unwrap();
+    assert!(store.current_student().unwrap().is_none());
+    let bare = StudentRecord {
+        reg_number: "123456789".into(),
+        ..Default::default()
+    };
+    let id = store.upsert_student(&bare).unwrap();
+    assert_eq!(store.student("123456789").unwrap().unwrap().name, None);
+    store
+        .upsert_student(&StudentRecord {
+            name: Some("Real Name".into()),
+            ..bare.clone()
+        })
+        .unwrap();
+    // A later bare upsert (next login) keeps it.
+    assert_eq!(store.upsert_student(&bare).unwrap(), id);
+    let current = store.current_student().unwrap().unwrap();
+    assert_eq!(current.id, id);
+    assert_eq!(current.name.as_deref(), Some("Real Name"));
+    assert_eq!(store.students().unwrap().len(), 1);
 }

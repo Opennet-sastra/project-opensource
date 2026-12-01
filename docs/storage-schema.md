@@ -197,6 +197,24 @@ rows. A failed sync (`record_sync_failure`) never deletes data.
 from the first `-` (the section). Then strip a trailing `R<digits>` when the
 `R` follows a digit. So `CSE307R01` → `CSE307` and `MAT101-A` → `MAT101`.
 
+**Migration 0002 (`0002_sessions_unsupported.sql`).** Migrations are
+append-only; 0001 is never edited. 0002 rebuilds two tables to widen their
+CHECK lists and copies every row:
+
+* `credentials.kind` adds `student_session` and `parent_session`
+  (`CredentialKind::StudentSession` / `ParentSession`). The facade stores the
+  serialized portal session sealed by the vault, so an app restart does not log
+  in again.
+* `sync_state.last_status` adds `unsupported` (`SyncFailure::Unsupported`) for
+  resources nothing can sync yet. `sync_status` reports those as
+  `Freshness::Never` (no data), not `Failed`.
+
+API changes that go with it: `StudentRecord.name` and `Student.name` are
+`Option<String>`. An upsert with `name: None` keeps the stored name (a new row
+gets `''`, read back as `None`), so logging in before the profile is synced
+never clobbers it. `Store::students()` and `Store::current_student()` find the
+signed-in student at launch.
+
 **Not covered yet (follow-ups).**
 
 * The mess menu in opennet comes from Supabase as odd/even week templates with

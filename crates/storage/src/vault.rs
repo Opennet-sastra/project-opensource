@@ -46,6 +46,10 @@ pub enum CredentialKind {
     StudentPassword,
     /// Parent-portal fallback: date of birth as `DDMMYYYY`.
     ParentDob,
+    /// Serialized student-portal session (cookies), so a restart need not log in again.
+    StudentSession,
+    /// Serialized parent-portal session.
+    ParentSession,
 }
 
 impl CredentialKind {
@@ -53,6 +57,8 @@ impl CredentialKind {
         match self {
             CredentialKind::StudentPassword => "student_password",
             CredentialKind::ParentDob => "parent_dob",
+            CredentialKind::StudentSession => "student_session",
+            CredentialKind::ParentSession => "parent_session",
         }
     }
 }
