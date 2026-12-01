@@ -17,6 +17,19 @@ fn portal_error(page: &str, error: DomainError) -> PortalError {
             context: format!("fetching {page}"),
             detail,
         },
+        // The site answered: never "offline".
+        DomainError::Http { status, detail } => match status {
+            429 | 500..=599 => PortalError::PortalDown {
+                status: Some(status),
+            },
+            401 | 403 => PortalError::AccessDenied {
+                page: page.to_owned(),
+            },
+            _ => PortalError::LayoutChanged {
+                page: page.to_owned(),
+                detail,
+            },
+        },
         DomainError::Parse(detail) => PortalError::LayoutChanged {
             page: page.to_owned(),
             detail,
@@ -130,5 +143,30 @@ impl PublicResource for Calendar {
         content_hash: &str,
     ) -> sastrakit_storage::Result<ChangeSet> {
         store.replace_calendar(rows, content_hash)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn http_status_errors_are_not_network_errors() {
+        let http = |status| DomainError::Http {
+            status,
+            detail: "x".into(),
+        };
+        assert_eq!(
+            portal_error("a", http(503)),
+            PortalError::PortalDown { status: Some(503) }
+        );
+        assert!(matches!(
+            portal_error("a", http(404)),
+            PortalError::LayoutChanged { .. }
+        ));
+        assert!(matches!(
+            portal_error("a", DomainError::Network("dns".into())),
+            PortalError::Network { .. }
+        ));
     }
 }

@@ -91,18 +91,17 @@ impl ErrorKind {
         }
     }
 
-    /// The `sync_state.last_status` value to record, or `None` when the attempt should not be
-    /// recorded at all (unsupported resources keep `Freshness::Never` rather than `Failed`).
-    pub(crate) fn sync_failure(self) -> Option<SyncFailure> {
-        Some(match self {
+    /// The `sync_state.last_status` value to record. (`unsupported` reads back as
+    /// `Freshness::Never`, not `Failed`.)
+    pub(crate) fn sync_failure(self) -> SyncFailure {
+        match self {
             Self::Network => SyncFailure::NetworkError,
             Self::PortalDown => SyncFailure::PortalDown,
             Self::SessionExpired | Self::InvalidCredentials | Self::Auth => SyncFailure::AuthError,
             Self::LayoutChanged => SyncFailure::LayoutChanged,
             Self::Parse | Self::Storage | Self::Other => SyncFailure::ParseError,
-            // TODO(storage): record as `unsupported` once `SyncFailure` has that variant.
-            Self::Unsupported => return None,
-        })
+            Self::Unsupported => SyncFailure::Unsupported,
+        }
     }
 }
 

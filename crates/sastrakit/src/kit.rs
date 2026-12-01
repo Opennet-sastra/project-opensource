@@ -16,9 +16,6 @@ use tokio::sync::broadcast;
 
 /// File name of the database inside [`KitConfig::data_dir`].
 pub const DB_FILE: &str = "sastrakit.db";
-/// Marker file holding the signed-in register number, so `open` can find the student again.
-/// TODO(storage): replace with a `Store` lookup (e.g. `Store::students()`), then drop the file.
-const ACCOUNT_FILE: &str = "account";
 const EVENT_CAPACITY: usize = 256;
 
 const NET_UNKNOWN: u8 = 0;
@@ -99,7 +96,8 @@ pub(crate) struct Inner {
     pub(crate) parent_resources: Vec<Resource>,
     relogin_attempts: u32,
     account: RwLock<Option<Account>>,
-    /// In memory only. TODO(storage): persist sealed with the vault (see `restore_session`).
+    /// Live sessions; each is also stored sealed by the vault (`*_session` credentials), so a
+    /// restart reuses it instead of logging in again.
     sessions: Mutex<HashMap<PortalKind, Session>>,
     pub(crate) credentials_invalid: AtomicBool,
     online: AtomicU8,
@@ -143,10 +141,13 @@ impl Sastrakit {
                 PortalClient::new_for(PortalKind::Parent, config.portal)?,
             ),
         };
-        let account = restore_account(&config.data_dir, &store)?;
-        // TODO(storage): restore the portal session here once it can be stored sealed
-        // (proposed `CredentialKind::PortalSession`). Until then the first sync after launch
-        // performs one silent login.
+        let account = store.current_student()?.map(|s| Account {
+            student: s.id,
+            reg_no: s.reg_number,
+        });
+        let sessions = account.as_ref().map_or_else(HashMap::new, |a| {
+            restore_sessions(&store, a.student, &*vault)
+        });
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         Ok(Self {
             inner: Arc::new(Inner {
@@ -160,7 +161,7 @@ impl Sastrakit {
                 parent_resources: config.parent_resources,
                 relogin_attempts: config.relogin_attempts.max(1),
                 account: RwLock::new(account),
-                sessions: Mutex::new(HashMap::new()),
+                sessions: Mutex::new(sessions),
                 credentials_invalid: AtomicBool::new(false),
                 online: AtomicU8::new(NET_UNKNOWN),
                 events,
@@ -224,34 +225,31 @@ impl Sastrakit {
         self.note_online();
         let inner = &self.inner;
         let reg = creds.reg_no().to_owned();
-        if self.account().is_some_and(|a| a.reg_no != reg) {
+        if inner
+            .store
+            .current_student()?
+            .is_some_and(|s| s.reg_number != reg)
+        {
             inner.store.wipe()?;
         }
-        let student = match inner.store.student(&reg)? {
-            Some(s) => s.id,
-            // The real name arrives with the profile sync; `name` is NOT NULL meanwhile.
-            None => inner.store.upsert_student(&StudentRecord {
-                reg_number: reg.clone(),
-                name: reg.clone(),
-                ..StudentRecord::default()
-            })?,
-        };
+        // `name: None` keeps a stored name; the real one arrives with the profile sync.
+        let student = inner.store.upsert_student(&StudentRecord {
+            reg_number: reg.clone(),
+            ..StudentRecord::default()
+        })?;
         inner.store.store_credential(
             student,
             CredentialKind::StudentPassword,
             creds.password().expose().as_bytes(),
             &*inner.vault,
         )?;
-        std::fs::write(inner.data_dir.join(ACCOUNT_FILE), &reg)?;
         *write_lock(&inner.account) = Some(Account {
             student,
             reg_no: reg,
         });
-        {
-            let mut sessions = lock(&inner.sessions);
-            sessions.clear();
-            sessions.insert(PortalKind::Student, session);
-        }
+        lock(&inner.sessions).clear();
+        self.drop_session(PortalKind::Parent);
+        self.keep_session(PortalKind::Student, session);
         inner.credentials_invalid.store(false, Ordering::Relaxed);
         Ok(student)
     }
@@ -266,7 +264,7 @@ impl Sastrakit {
             secret.as_bytes(),
             &*self.inner.vault,
         )?;
-        lock(&self.inner.sessions).remove(&PortalKind::Parent);
+        self.drop_session(PortalKind::Parent);
         Ok(())
     }
 
@@ -278,10 +276,6 @@ impl Sastrakit {
         let sessions: Vec<(PortalKind, Session)> = lock(&inner.sessions).drain().collect();
         inner.credentials_invalid.store(false, Ordering::Relaxed);
         inner.store.wipe()?;
-        match std::fs::remove_file(inner.data_dir.join(ACCOUNT_FILE)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
         for (kind, session) in sessions {
             if let Err(e) = self.client(kind).logout(&session).await {
                 log::debug!("{kind} portal logout failed (ignored): {e}");
@@ -346,8 +340,43 @@ impl Sastrakit {
         )
     }
 
+    /// Forget a session, in memory and in the store.
     pub(crate) fn drop_session(&self, kind: PortalKind) {
         lock(&self.inner.sessions).remove(&kind);
+        if let Some(account) = self.account() {
+            if let Err(e) = self
+                .inner
+                .store
+                .delete_credential(account.student, session_kind(kind))
+            {
+                log::warn!("could not delete the stored {kind} session: {e}");
+            }
+        }
+    }
+
+    /// Use `session` from now on and store it sealed. A failed store only costs a login on
+    /// the next launch, so it is logged, not returned.
+    fn keep_session(&self, kind: PortalKind, session: Session) {
+        if let Some(account) = self.account() {
+            let stored = serde_json::to_vec(&session)
+                .map_err(|e| e.to_string())
+                .and_then(|json| {
+                    let json = sastrakit_storage::Zeroizing::new(json);
+                    self.inner
+                        .store
+                        .store_credential(
+                            account.student,
+                            session_kind(kind),
+                            &json,
+                            &*self.inner.vault,
+                        )
+                        .map_err(|e| e.to_string())
+                });
+            if let Err(e) = stored {
+                log::warn!("could not store the {kind} session: {e}");
+            }
+        }
+        lock(&self.inner.sessions).insert(kind, session);
     }
 
     /// The live session for `kind`, logging in silently with the stored secret if needed.
@@ -356,7 +385,7 @@ impl Sastrakit {
             return Ok(s);
         }
         let session = self.silent_login(kind).await?;
-        lock(&self.inner.sessions).insert(kind, session.clone());
+        self.keep_session(kind, session.clone());
         Ok(session)
     }
 
@@ -407,19 +436,40 @@ fn write_lock<T>(m: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     m.write().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn restore_account(dir: &Path, store: &Store) -> Result<Option<Account>> {
-    let reg = match std::fs::read_to_string(dir.join(ACCOUNT_FILE)) {
-        Ok(text) => text.trim().to_owned(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    if reg.is_empty() {
-        return Ok(None);
+const fn session_kind(kind: PortalKind) -> CredentialKind {
+    match kind {
+        PortalKind::Student => CredentialKind::StudentSession,
+        PortalKind::Parent => CredentialKind::ParentSession,
     }
-    Ok(store.student(&reg)?.map(|s| Account {
-        student: s.id,
-        reg_no: reg,
-    }))
+}
+
+/// Load the sealed sessions of `student`. Anything unreadable is dropped (and deleted): the
+/// worst case is one silent login.
+fn restore_sessions(
+    store: &Store,
+    student: StudentId,
+    vault: &dyn Vault,
+) -> HashMap<PortalKind, Session> {
+    let mut sessions = HashMap::new();
+    for kind in PortalKind::ALL {
+        let cred = session_kind(kind);
+        match store.load_credential(student, cred, vault) {
+            Ok(Some(json)) => match serde_json::from_slice::<Session>(&json) {
+                Ok(session) => {
+                    sessions.insert(kind, session);
+                }
+                Err(_) => {
+                    let _ = store.delete_credential(student, cred);
+                }
+            },
+            Ok(None) => {}
+            Err(e) => {
+                log::warn!("stored {kind} session unreadable, dropping it: {e}");
+                let _ = store.delete_credential(student, cred);
+            }
+        }
+    }
+    sessions
 }
 
 /// Create `dir` (owner-only on Unix: it holds student data).

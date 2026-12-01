@@ -348,9 +348,7 @@ impl Sastrakit {
     }
 
     fn record(&self, student: Option<StudentId>, resource: Resource, kind: ErrorKind, msg: &str) {
-        let Some(failure) = kind.sync_failure() else {
-            return;
-        };
+        let failure = kind.sync_failure();
         if let Err(e) = self
             .inner
             .store

@@ -432,7 +432,7 @@ async fn expired_session_relogs_in_silently_and_retries_once() {
     assert_eq!(report.updated, [Resource::InternalMarks]);
     assert_eq!(portal.logins(), 2, "one silent re-login");
 
-    // A fresh kit (app restart) has no session yet: the first sync logs in silently.
+    // App restart: account and sealed session are restored, so no new login.
     drop(kit);
     let kit = open(&dir, portal.clone(), marks_registry());
     assert!(kit.is_logged_in(), "account restored at open");
@@ -444,7 +444,35 @@ async fn expired_session_relogs_in_silently_and_retries_once() {
     kit.sync(SyncOptions::only([Resource::InternalMarks]))
         .await
         .unwrap();
+    assert_eq!(portal.logins(), 2, "restored session reused");
+
+    // If the restored session has died meanwhile, one silent login renews it.
+    drop(kit);
+    portal.expire_sessions();
+    let kit = open(&dir, portal.clone(), marks_registry());
+    kit.sync(SyncOptions::only([Resource::InternalMarks]))
+        .await
+        .unwrap();
     assert_eq!(portal.logins(), 3);
+}
+
+#[tokio::test]
+async fn unsupported_resources_are_recorded_as_never() {
+    let dir = TempDir::new("unsupported");
+    let portal = FakePortal::new("pw");
+    let kit = open(&dir, portal, marks_registry());
+    kit.login("123456789", "pw").await.unwrap();
+    kit.sync(SyncOptions::only([Resource::Timetable]))
+        .await
+        .unwrap();
+    let st = kit
+        .sync_status()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.resource == Resource::Timetable)
+        .unwrap();
+    assert_eq!(st.last_status.as_deref(), Some("unsupported"));
+    assert_eq!(st.freshness, Freshness::Never);
 }
 
 #[tokio::test]
