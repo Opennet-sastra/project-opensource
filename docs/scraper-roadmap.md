@@ -168,9 +168,9 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 5 | End Semester Assessment | not started | | |
 | 6 | Timetable | not started | | |
 | 7 | Internal Marks | not started | | |
-| 8 | Attendance | not started | | |
-| 9 | Hour Wise Attendance | not started | | |
-| 10 | Absent Details | not started | | |
+| 8 | Attendance | done (offline-verified on student + parent captures) | | `modules::attendance` (resource 7): course-wise + cumulative monthly; no overall row exists. Synced to `attendance_summary` + `attendance_monthly`. See 2026-12-01 attendance/hostel log |
+| 9 | Hour Wise Attendance | superseded | | `studentHourWiseAttendance.jsp` is 404 on both portals; hour-level data comes from Absent Details (phase 10), absences only |
+| 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Synced to `attendance_logs` with status `A` |
 | 11 | Exam Schedule | not started | | |
 | 12 | Credits / Marks | not started | | |
 | 13 | Fee Collections | not started | | |
@@ -277,6 +277,71 @@ resolve there).
 - Parent landing page, logout path and page paths (see above).
 - Whether any page rotates `JSESSIONID` during a fetch (engine currently discards rotations).
 - G54 (fetch granularity / duplicate requests) stays open until captures show which pages overlap.
+
+### 2026-12-01: Phases 8-10 attendance + hostel pages (branch `feat/attendance-hostel`)
+
+Developed offline against captures of both portals (outside the repo). Unit tests use synthetic
+HTML only.
+
+**Resource dispatcher (`resource/StudentDetailsResources.jsp?resourceid=N`), common traits**
+- Sidebar labels (from `getStudentDetails(N)` links in `usermanager/home.jsp`): 1 Profile, 3 Room
+  Details, 4 Courses, 7 Attendance, 12 Fee Collections, 15 Mentor Meeting Details, 22 Internal
+  Marks, 23 Exam Schedule, 25 Absent Details, 26 Activities, 27 Hall Plan, 28 Credits/Marks, 29
+  Nominal Roll, 33 Absent Details (hostel section), 37 Hall Ticket, 61 Arrear Details, ...; parent
+  only: 20 Fee Due, 24 Feedback, 32 Absent Abstract. Ids above 30 were not captured.
+- Tables are upper-case `<TR>/<TD>` with a `ui-widget-header` title row, then a header row, then
+  `tablecontentN` data rows. Every page ends with an **unclosed HTML comment** leaking JSP source
+  (`<!-- else if (intResourceId == ...`); parsers work on the DOM, never on raw substrings, so
+  text inside it cannot satisfy or break a marker.
+- **Shared empty state:** one table whose only row is a single cell `No Record(s) Found`, no
+  column headers (`modules::empty_state::is_no_records`). A page module accepts it as `Empty`
+  only when its own header row is missing; anything else without markers is `LayoutChanged`.
+- An unknown/unassigned id returns `Dear , Please contact admin office!` (no table) ->
+  `LayoutChanged` for any parser.
+- Student pages carry ~16 KB of script/CSS chrome; parent pages ~3 KB. Content is identical.
+
+**Pages**
+- **7 Attendance** (`modules::attendance`): `COURSEWISE ATTENDANCE` (`Code | Description | Total
+  Hrs. | Present Hrs. | Absent Hrs. | %`, `%` inside a coloured `<font>`, trailing blank spacer
+  row) and `CUMULATIVE ATTENDANCE` (`Month / Year | Present | Absent | OD (Present) | OD (Absent)
+  | Medical`, month as `Mon - YYYY`, stored as `YYYY-MM`). Both header rows are markers. **No
+  overall summary row** on the page. Raw kept for hours, percentage and month.
+- **25 Absent Details** (`modules::absent_hours`): `ABSENT DETAILS` table, `Sl.No | Absent Date |
+  Course Code | Description | Absent Hour`; one row per absent hour (`DD-MM-YYYY`, hour 1-8 seen,
+  no duplicate date+hour). Granularity: **absences only**, per date and period, with course code;
+  present hours are not listed anywhere reachable (`studentHourWiseAttendance.jsp`,
+  `HostelAttendance.jsp`, `StudentCourseLogDetails.jsp` are 404). An earlier "0 tables" reading
+  was a bad regex; the page has a normal `<table>`.
+- **3 Room Details** (`modules::hostel`): `STUDENTS HOME DETAILS`, `Home Name | Room No. | Date of
+  Allocate | Mess Name`. A row marks the student `hosteler` (facade); `Empty` clears the
+  allocation but does not set `day_scholar` (no page says so; the empty state is the generic one).
+- **15 Mentor Meeting Details** (`modules::mentor_meetings`, `PageId::MentorMeetings`): `Meeting
+  Type | Meeting Date | Remarks | Organized By | Action` (`Action` is status text). Parser only;
+  no storage table, not synced.
+- **24** = Feedback (parent sidebar), **26** = Activities: both `No Record(s) Found` on both
+  portals, so their columns are unknown; not implemented. **20** = Fee Due on the parent portal
+  (`FEE DUE`: `Sem. | Institution | Particulars | Due Amount | Due Date` + `Total :` row); empty
+  body on the student portal. Belongs to the fees pages.
+- **8** = counseling request form: added to `FORBIDDEN_RESOURCE_IDS` (transport denylist, exact
+  id match) and skipped by `capture_paths()`; never fetched or synced.
+
+**Facade (`sastrakit::attendance`)**: `AttendanceSummary` and `AttendanceMonthly` both fetch
+resource 7 (two requests per full sync; G54 still open), `AttendanceLogs` (resource 25, status
+`A`, deduplicated on date+period), `Hostel` (resource 3, latest allocation by date). Course-wise
+attendance is written to the stored `current_semester` (None until the profile is synced) so it
+joins the current-semester enrollments. No migration needed: existing tables fit.
+
+**Parent portal**: resources 3, 7, 25 (and 15) parse with the same modules (same counts as the
+student captures). `sastrakit::DEFAULT_PARENT_RESOURCES` (the default `KitConfig::parent_resources`)
+now lists `AttendanceSummary`, `AttendanceMonthly`, `AttendanceLogs`, `Hostel`; other page groups
+add their own block.
+
+**Open**
+- Hostel in/out log: likely resource 33 ("Absent Details" under the hostel section) or 32 (parent
+  "Absent Abstract"); not captured (capture probes 1..=30). Extend `CAPTURE_RESOURCE_IDS` and
+  capture again before writing `hostel_logs`.
+- Attendance empty state at the start of a semester is assumed (headers without rows, or the
+  shared empty state); not yet observed.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

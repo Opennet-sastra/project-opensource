@@ -22,6 +22,18 @@ const NET_UNKNOWN: u8 = 0;
 const NET_ONLINE: u8 = 1;
 const NET_OFFLINE: u8 = 2;
 
+/// Resources the parent portal serves with the same page layout as the student portal (checked
+/// against captures of both portals), so the same page modules parse them. Each page group adds
+/// its own block.
+pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
+    // ── attendance + hostel: resources 7, 25, 3 ──
+    Resource::AttendanceSummary,
+    Resource::AttendanceMonthly,
+    Resource::AttendanceLogs,
+    Resource::Hostel,
+    // ── end attendance + hostel ──
+];
+
 /// Settings for [`Sastrakit::open`].
 #[derive(Clone)]
 pub struct KitConfig {
@@ -32,9 +44,7 @@ pub struct KitConfig {
     /// Custom transport (tests, proxies). `None` uses the built-in `reqwest` client.
     pub http: Option<Arc<dyn HttpClient>>,
     /// Resources the parent portal may serve when the student portal is down or its login
-    /// fails (and a parent DOB is stored). Default: none.
-    ///
-    /// TODO: fill in once parent-portal captures show which pages it has.
+    /// fails (and a parent DOB is stored). Default: [`DEFAULT_PARENT_RESOURCES`].
     pub parent_resources: Vec<Resource>,
     /// Silent logins (no UI) try at most this many fresh captchas before a rejection is treated
     /// as "password changed". The portal reports a wrong captcha exactly like a wrong password,
@@ -52,7 +62,7 @@ impl KitConfig {
             data_dir: data_dir.into(),
             portal: ClientConfig::default(),
             http: None,
-            parent_resources: Vec::new(),
+            parent_resources: DEFAULT_PARENT_RESOURCES.to_vec(),
             relogin_attempts: 3,
             registry: Registry::builtin(),
         }

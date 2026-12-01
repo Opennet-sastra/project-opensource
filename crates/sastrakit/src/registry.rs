@@ -131,12 +131,18 @@ impl Registry {
 
     /// Every resource this crate implements. **Add one line per new page here.**
     ///
-    /// `swi-portal` has no page modules yet, so only the public-site resources are here; every
-    /// portal resource is reported as `Unsupported` by a sync, without network traffic.
+    /// Portal resources without an impl here are reported as `Unsupported` by a sync, without
+    /// network traffic.
     pub fn builtin() -> Self {
         let site = sastrakit_scraper::SastraPublicSource::new();
         Self::empty()
             // Portal pages: `.with_portal(resources::InternalMarks)` etc.
+            // ── attendance + hostel (resources 7, 25, 3) ──
+            .with_portal(crate::attendance::AttendanceSummary)
+            .with_portal(crate::attendance::AttendanceMonthly)
+            .with_portal(crate::attendance::AttendanceLogs)
+            .with_portal(crate::attendance::Hostel)
+            // ── end attendance + hostel ──
             .with_public(crate::public::Announcements(site.clone()))
             .with_public(crate::public::Calendar(site))
     }

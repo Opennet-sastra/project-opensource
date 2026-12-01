@@ -43,6 +43,7 @@
 //! See [`registry`]: implement [`PortalResource`] for the page and add one line to
 //! [`Registry::builtin`].
 
+mod attendance;
 mod error;
 mod event;
 mod kit;
@@ -53,7 +54,7 @@ mod sync;
 
 pub use error::{Error, Result};
 pub use event::{ErrorKind, Event, SyncReport};
-pub use kit::{KitConfig, Sastrakit, DB_FILE};
+pub use kit::{KitConfig, Sastrakit, DB_FILE, DEFAULT_PARENT_RESOURCES};
 pub use registry::{PortalResource, PublicResource, Registry};
 pub use sync::{SyncOptions, SYNC_PRIORITY};
 
