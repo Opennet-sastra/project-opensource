@@ -5,7 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
@@ -19,6 +18,8 @@ workspace = true
 swi-core = { path = "../swi-core" }
 swi-portal = { path = "../swi-portal" }
 sastrakit-storage = { path = "../storage" }
+sastrakit-scraper = { path = "../scraper" }
+domain = { workspace = true }
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 log = { workspace = true }

@@ -46,6 +46,7 @@
 mod error;
 mod event;
 mod kit;
+mod public;
 mod reads;
 pub mod registry;
 mod sync;

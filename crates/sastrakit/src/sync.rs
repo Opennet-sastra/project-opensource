@@ -10,8 +10,7 @@ use std::sync::{atomic::Ordering, Arc};
 use swi_core::{Error as PortalError, PortalKind};
 
 /// Order in which a sync visits resources: what the home screen shows first (attendance), then
-/// the rest by how often students look at it; public-site resources last (they run on their own
-/// lane, in parallel with the portal lane).
+/// the rest by how often students look at it; public-site resources (no login) last.
 pub const SYNC_PRIORITY: [Resource; 19] = [
     Resource::AttendanceSummary,
     Resource::Timetable,
@@ -77,8 +76,9 @@ struct Lane {
 impl Sastrakit {
     /// Refresh data from the portals and the public site.
     ///
-    /// * Resources run in [`SYNC_PRIORITY`] order; portal resources one at a time (portal
-    ///   politeness), public-site resources on a separate lane at the same time.
+    /// * Resources run in [`SYNC_PRIORITY`] order, one request at a time (portal politeness):
+    ///   all portal resources first, then the public-site ones (which need no login and also
+    ///   run when nobody is signed in).
     /// * Each resource fails on its own and keeps its old data; the others continue. A network
     ///   failure makes the remaining portal resources fail fast as `Network`.
     /// * A session that expired is renewed silently with the stored password and the fetch is
@@ -129,11 +129,11 @@ impl Sastrakit {
         self.emit(Event::SyncStarted {
             resources: portal.iter().chain(&public).copied().collect(),
         });
-        let (portal_report, public_report) = tokio::join!(
-            self.portal_lane(&portal, account.as_ref()),
-            self.public_lane(&public),
-        );
+        // Portal first (what the student is waiting for), then the public site. Both lanes
+        // are sequential: one request at a time per host.
+        let portal_report = self.portal_lane(&portal, account.as_ref()).await;
         report.merge(portal_report);
+        let public_report = self.public_lane(&public).await;
         report.merge(public_report);
         self.emit(Event::SyncFinished(report.clone()));
         Ok(report)

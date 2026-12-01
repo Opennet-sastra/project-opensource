@@ -4349,6 +4349,8 @@ dependencies = [
  "chrono",
  "log",
  "sastrakit-captcha",
+ "sastrakit-domain",
+ "sastrakit-scraper",
  "sastrakit-storage",
  "serde",
  "serde_json",
