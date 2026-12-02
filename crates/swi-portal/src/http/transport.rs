@@ -58,7 +58,9 @@ pub const FORBIDDEN_PATH_FRAGMENTS: &[&str] = &[
 /// forms, not read pages, and must never be requested:
 ///
 /// * `8`: counseling request form (student portal).
-pub const FORBIDDEN_RESOURCE_IDS: &[u32] = &[8];
+/// * `13`: the counseling request **save** handler: a bare GET answers "Counseling Request Not
+///   Saved" on the parent portal (with parameters it would submit a request).
+pub const FORBIDDEN_RESOURCE_IDS: &[u32] = &[8, 13];
 
 /// True when `url_or_path` names a page the crate must never request.
 pub fn is_forbidden_path(url_or_path: &str) -> bool {
@@ -326,6 +328,7 @@ mod tests {
             "SaveRequest.jsp",
             "x.jsp?action=submit",
             "resource/StudentDetailsResources.jsp?resourceid=8",
+            "resource/StudentDetailsResources.jsp?resourceid=13",
             "resource/StudentDetailsResources.jsp?resourceid=08&x=1",
             // endpoints referenced by the fee due page's form and scripts
             "online/CUBRequest.jsp?institutionid=1&transactionids=1&regno=1",
