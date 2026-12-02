@@ -1,4 +1,4 @@
-//! Sparse alphanumeric charset for `common_old.onnx` (`ddddocr`).
+//! Sparse alphanumeric charset for `sastrakit.onnx` (`ddddocr`).
 //! Keys are the original model class indices; do not renumber them.
 
 use std::collections::HashMap;
