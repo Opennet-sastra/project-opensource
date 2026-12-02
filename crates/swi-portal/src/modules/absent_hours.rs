@@ -4,8 +4,9 @@
 //! # Granularity
 //!
 //! One row per **absent hour**: date, course, and the period number (`Absent Hour`, 1-8 seen).
-//! Present hours are not listed, so this is an absence log, not a full hour-wise grid (the
-//! dedicated hour-wise pages return 404). Correlating with the timetable is the app's job.
+//! Present hours are not listed, so this is an absence log; the full grid is
+//! [`hour_wise`](super::hour_wise), which has no course codes (this page adds them).
+//! Correlating with the timetable is the app's job.
 //!
 //! # Structure
 //!

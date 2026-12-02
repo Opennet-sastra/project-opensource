@@ -72,6 +72,14 @@ pub mod fee_collections;
 pub mod fee_due;
 pub mod fee_due_resource;
 // ── end fees ──
+// ── hour-wise attendance, hostel attendance / absences, fee receipts, amount issued ──
+pub mod amount_issued;
+pub mod fee_receipts;
+pub mod generic_table;
+pub mod hostel_absence;
+pub mod hostel_attendance;
+pub mod hour_wise;
+// ── end hour-wise / hostel / receipts ──
 // ── academics page modules ──────────────────────────────────────────────────
 pub mod courses;
 pub mod exam_schedule;
@@ -135,23 +143,24 @@ pub enum PageId {
     FeeDueCampus,
     /// Fee dues, "Hostel Due" tab (`arg=2`). Confirmed live.
     FeeDueHostel,
-    /// Fee dues, "SRC Due" tab (`arg=4`, from the index page; not captured yet).
+    /// Fee dues, "SRC Due" tab (`arg=4`). Confirmed live (same layout as `arg=1`).
     FeeDueSrc,
-    /// Fee dues, "Chennai Campus Due" tab (`arg=7`, from the index page; not captured yet).
+    /// Fee dues, "Chennai Campus Due" tab (`arg=7`). Confirmed live (same layout as `arg=1`).
     FeeDueChennai,
     /// Fee collections / payment history (resource 12). Confirmed live on both portals.
     FeeCollections,
     /// Fee dues as one table (resource 20). Parent portal only (confirmed live); the student
     /// portal serves an empty body here.
     FeeDueResource,
-    /// Hour-wise attendance.
+    /// Hour-wise attendance grid (date × period). Confirmed live on both portals.
     HourWiseAttendance,
     /// Course log landing page: a course selector; the log itself loads by AJAX GET from
     /// `academy/StudentCourseLogDetailsInner.jsp` once a course is picked.
     CourseLog,
     /// Internal mark details (academy page; resource 22 may supersede it).
     InternalMarkDetails,
-    /// Hostel attendance.
+    /// Hostel attendance: a date-range form whose data is `POSTed` for (GET view only). Student
+    /// portal only.
     HostelAttendance,
     /// Course registration (current-semester courses).
     CourseRegistration,
@@ -178,6 +187,15 @@ pub enum PageId {
     MentorParent,
     /// Mentor details on the student portal (resource 43).
     MentorStudent,
+    // ── hostel absences, fee receipts, amount issued ──
+    /// Hostel "Absent Abstract" (resource 32).
+    HostelAbsentAbstract,
+    /// Hostel "Absent Details" (resource 33).
+    HostelAbsentDetails,
+    /// Fee receipts with receipt numbers (resource 39). Student portal only.
+    FeeReceipts,
+    /// "SCHOLARSHIP AMOUNT ISSUED" (resource 71).
+    AmountIssued,
 }
 
 /// Path of the generic resource dispatcher page (`getStudentDetails(N)` in the sidebar).
@@ -236,6 +254,11 @@ impl PageId {
         Self::Arrears,
         Self::MentorParent,
         Self::MentorStudent,
+        // hostel absences, fee receipts, amount issued
+        Self::HostelAbsentAbstract,
+        Self::HostelAbsentDetails,
+        Self::FeeReceipts,
+        Self::AmountIssued,
     ];
 
     /// Path relative to the portal base.
@@ -277,6 +300,11 @@ impl PageId {
             Self::Arrears => "resource/StudentDetailsResources.jsp?resourceid=61",
             Self::MentorParent => "resource/StudentDetailsResources.jsp?resourceid=41",
             Self::MentorStudent => "resource/StudentDetailsResources.jsp?resourceid=43",
+            // hostel absences, fee receipts, amount issued
+            Self::HostelAbsentAbstract => "resource/StudentDetailsResources.jsp?resourceid=32",
+            Self::HostelAbsentDetails => "resource/StudentDetailsResources.jsp?resourceid=33",
+            Self::FeeReceipts => "resource/StudentDetailsResources.jsp?resourceid=39",
+            Self::AmountIssued => "resource/StudentDetailsResources.jsp?resourceid=71",
         }
     }
 
@@ -317,6 +345,11 @@ impl PageId {
             Self::Arrears => "arrears",
             Self::MentorParent => "mentor_parent",
             Self::MentorStudent => "mentor_student",
+            // hostel absences, fee receipts, amount issued
+            Self::HostelAbsentAbstract => "hostel_absent_abstract",
+            Self::HostelAbsentDetails => "hostel_absent_details",
+            Self::FeeReceipts => "fee_receipts",
+            Self::AmountIssued => "amount_issued",
         }
     }
 

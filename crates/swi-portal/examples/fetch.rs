@@ -42,6 +42,8 @@ use swi_portal::{
 use swi_portal::modules as fees;
 // academics extras
 use swi_portal::modules as extras;
+// hour-wise attendance, hostel attendance / absences, fee receipts, amount issued
+use swi_portal::modules as extra;
 
 type Parser = fn(&str) -> FetchResult<Value>;
 
@@ -74,6 +76,32 @@ const PARSERS: &[(PageId, Parser)] = &[
         erased::<fees::fee_due_resource::FeeDueResource>,
     ),
     // ── end fees ──
+    // ── hour-wise attendance, hostel attendance / absences, fee receipts, amount issued ──
+    (
+        PageId::HourWiseAttendance,
+        erased::<extra::hour_wise::HourWiseAttendance>,
+    ),
+    (
+        PageId::HostelAttendance,
+        erased::<extra::hostel_attendance::HostelAttendance>,
+    ),
+    (
+        PageId::HostelAbsentAbstract,
+        erased::<extra::hostel_absence::HostelAbsentAbstract>,
+    ),
+    (
+        PageId::HostelAbsentDetails,
+        erased::<extra::hostel_absence::HostelAbsentDetails>,
+    ),
+    (
+        PageId::FeeReceipts,
+        erased::<extra::fee_receipts::FeeReceipts>,
+    ),
+    (
+        PageId::AmountIssued,
+        erased::<extra::amount_issued::AmountIssuedPage>,
+    ),
+    // ── end hour-wise / hostel / receipts ──
     // ── academics ──
     (PageId::Home, erased::<profile::Home>),
     (PageId::GeneralProfile, erased::<profile::GeneralProfile>),
