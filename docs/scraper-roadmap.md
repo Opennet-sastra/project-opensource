@@ -169,12 +169,12 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 6 | Timetable | done (offline-verified on student + parent captures) | | `modules::timetable`: grid (day × period, `CODE-SECTION`), bell schedule (12-hour clock, normalised to 24h), course/faculty/venue table → `timetable_slots` + `period_times` |
 | 7 | Internal Marks | done (offline-verified on student + parent captures) | | `modules::internal_marks` (resource 22): CIA totals + components, raw text kept (`Absent` ≠ 0) → `internal_marks` (CIA total as component `CIA Mark`) |
 | 8 | Attendance | done (offline-verified on student + parent captures) | | `modules::attendance` (resource 7): course-wise + cumulative monthly; no overall row exists. Synced to `attendance_summary` + `attendance_monthly`. See 2026-12-01 attendance/hostel log |
-| 9 | Hour Wise Attendance | superseded | | `studentHourWiseAttendance.jsp` is 404 on both portals; hour-level data comes from Absent Details (phase 10), absences only |
-| 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Synced to `attendance_logs` with status `A` |
+| 9 | Hour Wise Attendance | done (offline-verified on student + parent captures) | | `modules::hour_wise` (`academy/studentHourWiseAttendance.jsp`, both portals; the earlier 404 was a wrong path): date × period grid, raw status per hour, summary from hidden inputs. Primary source of `attendance_logs` (every hour, raw status), resource 25 adds course codes / is the fallback. See 2026-12-02 hour-wise log |
+| 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Merged into `attendance_logs` (course codes; fallback when the hour-wise grid fails) |
 | 11 | Exam Schedule | done (offline-verified; hall plan only in its empty state) | | `modules::exam_schedule`: resources 23 (schedule), 29 (nominal roll), 27 (hall plan) → `exam_schedules` |
 | 12 | Credits / Marks | done (offline-verified on student + parent captures) | | `modules::grades` (resource 28): grades, SGPA table, CGPA row → `grades` + `semester_results` |
-| 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) → `payment_receipts`. See 2026-12-02 log |
-| 14 | Fee Due | done (offline-verified; SRC / Chennai tabs not captured) | | `modules::fee_due` (index + `Feedue.jsp?arg=N`, student), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`. See 2026-12-02 log |
+| 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) + `modules::fee_receipts` (resource 39, student only: real receipt numbers) → `payment_receipts`. See 2026-12-02 logs |
+| 14 | Fee Due | done (offline-verified on all four tabs; SRC / Chennai only in their empty state) | | `modules::fee_due` (index + `Feedue.jsp?arg=N`, student), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`. See 2026-12-02 log |
 | 15 | Facade, docs, release | not started | | |
 
 ## 9. Session log (append, newest last)
@@ -538,6 +538,78 @@ student). `CourseRow` gains `faculty_code` and `gcr_code`. Wipe order updated.
 - `academy/PrintReport.jsp` (printable hall ticket) and `StudentCourseLogDetailsInner.jsp` (course
   list / log, AJAX GET) need captures before anything can be stored from them.
 - A populated arrears page and a non-blank GCR code have not been seen.
+
+### 2026-12-02: Phase 9 (hour-wise), hostel attendance / absences, fee receipts, amount issued
+
+Second capture round (student + parent), with the corrected `academy/...` paths and the sidebar
+resources beyond 30. All plain GETs; only counts and structure are recorded here.
+
+**Pages**
+- `academy/studentHourWiseAttendance.jsp` (both portals; the old un-prefixed path was the 404).
+  Title `HOUR WISE ATTENDANCE`; grid table, header `Attendance Date | 1 .. 8`, one row per working
+  day (newest first). Date cell `DD-Mon-YYYY` (student appends the weekday, both carry it in a
+  `title`). Period cells hold a symbol or nbsp (no class / not marked; skipped). Legend lists only
+  `A` / `P`; only those were seen. The summary table (`No. Hours Present`, `No. Hours Absent
+  (including Leave)`, `No. Hours Leave`) is empty HTML filled by script from hidden inputs
+  `hdnWorkingDays`, `hdnHrsPresent`, `hdnHrsAbsent`, `hdnCL`, `hdnML`, `hdnOD`, `hdnDA`, `hdnLA`,
+  `hdnHrsOverAllAbsent`, `hdnPresentPercentage`, which the parser reads. The parent page differs
+  only in scripts/disclaimer placement and cell colouring (classes instead of inline colours).
+  Offline check: the grid's `P` / `A` counts equal `hdnHrsPresent` / `hdnHrsOverAllAbsent`, and its
+  `A` cells are exactly resource 25's absent hours (same date + period set) on both portals.
+  `modules::hour_wise` keeps unknown symbols as raw (`HourStatus::Other`).
+- `academy/HostelAttendance.jsp` (student only; parent 404): **a date-range form**, no data.
+  `Generate` POSTs `iden=1`, `hdnFromDate`, `hdnToDate` (ISO) to `academy/HostelAttendanceInner.jsp`
+  and injects the returned `tblInbox` fragment. We never POST, so `modules::hostel_attendance`
+  parses the GET view only (default range, data endpoint from the script's `var url`).
+- Resources 32 (hostel absent abstract) and 33 (hostel absent details): only the empty state was
+  seen (33 on both portals, 32 on the parent; the student capture of 32 failed): one `width=97%`
+  table with a lone `colspan=4` cell `No records found.` — a new wording. `empty_state` now accepts
+  it, and a title row above the empty cell (resource 71's shape). The student pages are larger only
+  because of the shared dispatcher scripts. Populated columns unknown → `modules::hostel_absence`
+  returns a `GenericTable` (header + rows as printed).
+- Resource 39 (fee receipts, student only; parent: `Dear , Please contact admin office!`): table
+  `FEE Receipts`, `Receipt No. | Receipt Date | Particulars | Receipt Amount`, one row per receipt,
+  then `Total :`. Each number cell has `onclick="funPrintReeipt('<no>','<kind>')"` (kind 1 → online
+  receipt page, 2 → payment acknowledgement; not fetched). `Particulars` concatenates the payment's
+  fee heads, sometimes without a space. `modules::fee_receipts`.
+- Resource 71 (`SCHOLARSHIP AMOUNT ISSUED`): only the empty state on both portals (title row +
+  `No Record(s) Found`, `colspan=5`). `modules::amount_issued`: `GenericTable` + per-row paise from
+  an `Amount` column.
+- `accounts/Feedue.jsp?arg=4` (SRC) and `arg=7` (Chennai Campus) are now captured: the same page as
+  `arg=1/2` in the empty state; the existing `fee_due` parser returns `Empty` unchanged.
+
+**Offline results (round 2)**: student — hour-wise grid, fee receipts and the hostel attendance
+form parse `Fresh`; resources 33 / 71 and fee tabs 2 / 4 / 7 `Empty`. Parent — hour-wise grid
+`Fresh` (identical to the student's), resources 32 / 33 / 71 `Empty`, resource 39 `LayoutChanged`
+(admin-office shell, as expected).
+
+**Facade**
+- `AttendanceLogs` (`sastrakit::attendance`): fetches the grid, then resource 25. Rows = every
+  marked hour with its raw status, plus resource 25's course code on the same (date, period), plus
+  any resource-25 hour the grid lacks (`A`). Grid failed → resource 25 alone (old behaviour);
+  resource 25 failed → grid alone (no course codes); session expiry on either fails the resource.
+  Still in `DEFAULT_PARENT_RESOURCES` (the parent serves both pages).
+- `PaymentReceipts` (`sastrakit::fees`): student portal = resource 12 + resource 39. Matching
+  (every receipt of the capture matched, every head absorbed, totals preserved): per date, a receipt takes the collection
+  heads whose particulars occur in its particulars and whose amounts sum to its amount (exact text
+  length preferred); a lone unmatched receipt takes the date's remaining heads when amounts agree;
+  heads left on a date whose receipt total equals its collection total are dropped as covered.
+  Result: one row per receipt with the **real receipt number** (repeats get `#2`), `source` /
+  `semester` from its heads when unanimous; unmatched heads keep the synthetic `c-` id. Parent
+  portal (no resource 39) or a failed resource 39 → the previous per-head synthetic rows. Trade-off:
+  a sync served by the parent portal changes ids (and granularity) of payment rows; the per-head
+  breakdown of multi-head receipts is not stored.
+- Not synced: hostel attendance (needs a POST), hostel absences and amount issued (populated
+  layout never seen; no fitting table). So **no migration** was added: a `0007_money_issued.sql`
+  table for resource 71 would be designed blind; the parser output suffices until a populated
+  capture exists.
+
+**Open**
+- A populated capture of resources 32 / 33 / 71, and of the hour-wise grid with `OD` / `ML` / `CL`
+  hours (symbols assumed to be those codes).
+- Whether `HostelAttendanceInner.jsp` answers a GET with the same parameters (not tried: no
+  unreviewed requests) — would allow filling `hostel_logs`.
+- Student-portal capture of resource 32.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 
