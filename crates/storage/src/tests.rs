@@ -954,3 +954,32 @@ fn upsert_without_name_keeps_the_stored_name() {
     assert_eq!(current.name.as_deref(), Some("Real Name"));
     assert_eq!(store.students().unwrap().len(), 1);
 }
+
+#[test]
+fn replace_profile_updates_row_and_sync_state() {
+    let store = Store::open_in_memory().unwrap();
+    let id = store
+        .upsert_student(&StudentRecord {
+            reg_number: "000000001".into(),
+            residence: Some(Residence::Hosteler),
+            ..Default::default()
+        })
+        .unwrap();
+    let profile = StudentRecord {
+        reg_number: "000000001".into(),
+        name: Some("Test Student".into()),
+        program: Some("B.Tech.Example".into()),
+        current_semester: Some(5),
+        ..Default::default()
+    };
+    let first = store.replace_profile(id, &profile, "h1").unwrap();
+    assert!(first.baseline);
+    let s = store.student("000000001").unwrap().unwrap();
+    assert_eq!(s.name.as_deref(), Some("Test Student"));
+    assert_eq!(s.current_semester, Some(5));
+    assert_eq!(s.residence, Some(Residence::Hosteler), "None keeps stored");
+    let again = store.replace_profile(id, &profile, "h1").unwrap();
+    assert!(again.is_empty());
+    let status = store.sync_status(id).unwrap();
+    assert!(status.iter().any(|st| st.resource == Resource::Profile));
+}

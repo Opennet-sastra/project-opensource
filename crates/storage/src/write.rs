@@ -25,8 +25,8 @@ use crate::error::{Error, Result};
 use crate::records::{
     AnnouncementRow, AttendanceLogRow, AttendanceMonthlyRow, AttendanceSummaryRow,
     CalendarEventRow, CourseRow, CurriculumRow, ExamRow, FeeDueRow, GradeRow, HostelLogRow,
-    HostelRow, InternalMarkRow, MessMenuRow, PeriodTimeRow, ReceiptRow, SemesterResultRow,
-    TimetableSlotRow,
+    HostelRow, InternalMarkRow, MessMenuRow, PeriodTimeRow, ReceiptRow, Residence,
+    SemesterResultRow, StudentRecord, TimetableSlotRow,
 };
 use crate::resource::{ChangeKind, ChangeSet, Resource};
 use crate::store::{ensure_student, Store};
@@ -375,6 +375,23 @@ impl Store {
         content_hash: &str,
     ) -> Result<ChangeSet> {
         self.replace(Some(student), semester, rows, content_hash)
+    }
+
+    /// The profile page(s) → the student's own row, with `sync_state` bookkeeping (unlike
+    /// [`upsert_student`](Store::upsert_student)). Fields that are `None` keep their stored
+    /// value; `reg_number` is the change key and is not rewritten.
+    pub fn replace_profile(
+        &self,
+        student: StudentId,
+        profile: &StudentRecord,
+        content_hash: &str,
+    ) -> Result<ChangeSet> {
+        self.replace(
+            Some(student),
+            None,
+            std::slice::from_ref(profile),
+            content_hash,
+        )
     }
 
     pub fn replace_attendance_summary(
@@ -852,6 +869,67 @@ impl Row for GradeRow {
         conn.execute(
             "INSERT INTO grades (enrollment_id, exam_session, grade, cia_marks) VALUES (?1, ?2, ?3, ?4)",
             params![e, self.exam_session, self.grade, self.cia_marks],
+        )?;
+        Ok(())
+    }
+}
+
+/// The profile page: one row, the student's own `students` row. `clear` is a no-op and
+/// `insert` updates in place with the same `None`-keeps-stored rule as
+/// [`Store::upsert_student`]; `reg_number` is the key and is never rewritten.
+impl Row for StudentRecord {
+    const RESOURCE: Resource = Resource::Profile;
+
+    fn key(&self) -> String {
+        self.reg_number.clone()
+    }
+    fn comparable(&self) -> Result<serde_json::Value> {
+        Ok(serde_json::to_value(self)?)
+    }
+    fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
+        query_vec(
+            conn,
+            "SELECT reg_number, name, program, school, department, current_semester, residence
+             FROM students WHERE id = ?1",
+            [s.sid()?],
+            |r| {
+                let name: String = r.get(1)?;
+                let residence: Option<String> = r.get(6)?;
+                Ok(StudentRecord {
+                    reg_number: r.get(0)?,
+                    name: (!name.is_empty()).then_some(name),
+                    program: r.get(2)?,
+                    school: r.get(3)?,
+                    department: r.get(4)?,
+                    current_semester: r.get(5)?,
+                    residence: residence.as_deref().and_then(Residence::from_name),
+                })
+            },
+        )
+    }
+    fn clear(_conn: &Connection, _s: &Scope) -> Result<()> {
+        Ok(())
+    }
+    fn insert(&self, conn: &Connection, s: &Scope) -> Result<()> {
+        conn.execute(
+            "UPDATE students SET
+                 name             = coalesce(?2, name),
+                 program          = coalesce(?3, program),
+                 school           = coalesce(?4, school),
+                 department       = coalesce(?5, department),
+                 current_semester = coalesce(?6, current_semester),
+                 residence        = coalesce(?7, residence),
+                 updated_at       = unixepoch()
+             WHERE id = ?1",
+            params![
+                s.sid()?,
+                self.name,
+                self.program,
+                self.school,
+                self.department,
+                self.current_semester,
+                self.residence.map(Residence::as_str),
+            ],
         )?;
         Ok(())
     }
