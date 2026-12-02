@@ -12,6 +12,8 @@ use swi_core::{Error as PortalError, PortalKind};
 /// Order in which a sync visits resources: what the home screen shows first (attendance), then
 /// the rest by how often students look at it; public-site resources (no login) last.
 pub const SYNC_PRIORITY: [Resource; 19] = [
+    // First: it stores `current_semester`, which every current-semester resource is written for.
+    Resource::Profile,
     Resource::AttendanceSummary,
     Resource::Timetable,
     Resource::InternalMarks,
@@ -20,7 +22,6 @@ pub const SYNC_PRIORITY: [Resource; 19] = [
     Resource::Grades,
     Resource::SemesterResults,
     Resource::Hostel,
-    Resource::Profile,
     Resource::Courses,
     Resource::AttendanceLogs,
     Resource::AttendanceMonthly,

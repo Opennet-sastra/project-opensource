@@ -147,6 +147,15 @@ impl Registry {
             .with_portal(crate::fees::FeeDues)
             .with_portal(crate::fees::PaymentReceipts)
             // ── end fees ──
+            // ── academics (home, resources 4, 22, 23, 27, 28, 29, timetable) ──
+            .with_portal(crate::academics::Profile)
+            .with_portal(crate::academics::Courses)
+            .with_portal(crate::academics::Timetable)
+            .with_portal(crate::academics::InternalMarks)
+            .with_portal(crate::academics::Grades)
+            .with_portal(crate::academics::SemesterResults)
+            .with_portal(crate::academics::ExamSchedule)
+            // ── end academics ──
             .with_public(crate::public::Announcements(site.clone()))
             .with_public(crate::public::Calendar(site))
     }

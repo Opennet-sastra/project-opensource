@@ -43,6 +43,7 @@
 //! See [`registry`]: implement [`PortalResource`] for the page and add one line to
 //! [`Registry::builtin`].
 
+mod academics;
 mod attendance;
 mod error;
 mod event;

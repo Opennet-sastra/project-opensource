@@ -37,6 +37,15 @@ pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
     Resource::FeeDues,
     Resource::PaymentReceipts,
     // ── end fees ──
+    // ── academics: home, resources 4, 22, 23, 28, 29, timetable ──
+    Resource::Profile,
+    Resource::Courses,
+    Resource::Timetable,
+    Resource::InternalMarks,
+    Resource::Grades,
+    Resource::SemesterResults,
+    Resource::ExamSchedule,
+    // ── end academics ──
 ];
 
 /// Settings for [`Sastrakit::open`].
