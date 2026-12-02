@@ -1,6 +1,5 @@
 //! A header + rows table for resource pages whose populated layout has **not been seen** yet
-//! (only their empty state was captured): hostel absent abstract / details (resources 32, 33)
-//! and the scholarship amount issued (resource 71).
+//! (only their empty state was captured): hostel absent abstract / details (resources 32, 33).
 //!
 //! Instead of guessing column names, these pages are returned as the portal prints them: the
 //! optional one-cell title row, the column header row and the data rows (text, normalised).

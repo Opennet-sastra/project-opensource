@@ -19,6 +19,10 @@
 //! * Paths probed: every `PageId`, resource ids 1..=30, and the `usermanager/`-prefixed variant
 //!   of each (see `swi_portal::modules::capture_paths`). An empty 404 is ambiguous (missing page
 //!   or dead session), so liveness is re-checked periodically.
+//! * Student portal only: the hostel attendance data for the current semester (1 Jan – 30 Jun
+//!   or 1 Jul – 31 Dec, IST), via the page's read-only date-filter POST
+//!   (`academy/HostelAttendanceInner.jsp`, the one POST the transport allows besides login),
+//!   saved as `academy_HostelAttendanceInner.jsp.html` (`fetch --offline` page `hostel_logs`).
 //! * `index.tsv` in the capture directory lists path, status, state, bytes and file name.
 //!   Develop parsers against these files with `cargo run -p swi-portal --example fetch --
 //!   --offline <dir>`.
@@ -27,8 +31,9 @@ mod common;
 
 use std::fmt::Write as _;
 use swi_portal::{
-    modules::{capture_file_name, capture_paths},
-    parse, ClientConfig, PageState, PortalClient, Session,
+    http::HOSTEL_ATTENDANCE_DATA_PATH,
+    modules::{capture_file_name, capture_paths, hostel_attendance},
+    parse, ClientConfig, PageState, PortalClient, PortalKind, Session,
 };
 
 /// Check the session after this many requests without a check.
@@ -120,6 +125,11 @@ async fn main() {
         }
     }
 
+    if kind == PortalKind::Student && capture_hostel_logs(&client, &session, &dir, &mut index).await
+    {
+        saved += 1;
+    }
+
     if let Err(e) = std::fs::write(dir.join("index.tsv"), index) {
         println!("could not write index.tsv: {e}");
     }
@@ -130,6 +140,42 @@ async fn main() {
     match client.logout(&session).await {
         Ok(()) => println!("logout ok"),
         Err(e) => println!("logout: {e}"),
+    }
+}
+
+/// The hostel attendance data: the page's own read-only date-filter POST (student portal only),
+/// for the current semester. True when a file was saved.
+async fn capture_hostel_logs(
+    client: &PortalClient,
+    session: &Session,
+    dir: &std::path::Path,
+    index: &mut String,
+) -> bool {
+    let (from, to) = hostel_attendance::semester_range(hostel_attendance::today_ist());
+    let path = HOSTEL_ATTENDANCE_DATA_PATH;
+    let label = format!("POST {path} ({from}..{to})");
+    match client.hostel_attendance_raw(session, from, to).await {
+        Ok(page) => {
+            let state = state_name(page.state);
+            let (mut file, mut markers, mut saved) = (String::new(), String::new(), false);
+            if page.state == PageState::Ok && !page.body.is_empty() {
+                file = capture_file_name(path);
+                markers = summarize(&page.body);
+                match std::fs::write(dir.join(&file), &page.body) {
+                    Ok(()) => saved = true,
+                    Err(e) => println!("  write failed for {file}: {e}"),
+                }
+            }
+            let (status, bytes) = (page.status, page.body.len());
+            let _ = writeln!(index, "{label}\t{status}\t{state}\t{bytes}\t{file}");
+            println!("{label:<62} {status:>6} {bytes:>8}  {state:<15} {markers}");
+            saved
+        }
+        Err(e) => {
+            let _ = writeln!(index, "{label}\t-\terror\t0\t");
+            println!("{label:<62} {:>6} {:>8}  error: {e}", "-", "-");
+            false
+        }
     }
 }
 

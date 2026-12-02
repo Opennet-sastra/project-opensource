@@ -6,8 +6,8 @@
 //! * one `ui-widget-header` table whose only non-blank row is a single cell reading
 //!   `No Record(s) Found` (most resources);
 //! * the same with the wording `No records found.` (hostel resources 32 / 33);
-//! * a title row (one cell, e.g. `SCHOLARSHIP AMOUNT ISSUED`) followed by the single
-//!   `No Record(s) Found` cell (resource 71).
+//! * a title row (one cell, e.g. a page title) followed by the single
+//!   `No Record(s) Found` cell.
 //!
 //! Page modules accept it as [`FetchResult::Empty`](swi_core::FetchResult::Empty) when their own
 //! table is missing; anything else without the page's markers stays `LayoutChanged`.

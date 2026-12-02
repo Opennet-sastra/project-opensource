@@ -15,7 +15,8 @@
 //! SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example fetch -- [page|all]
 //! ```
 //!
-//! `page` is a `PageId` name (`home`, `attendance`, ...); `list` prints the registry and which
+//! `page` is a `PageId` name (`home`, `attendance`, ...) or an extra capture (`hostel_logs`: the
+//! hostel attendance date-filter POST, current semester); `list` prints the registry and which
 //! pages have a parser. Live mode logs in only if a requested page has a parser.
 //!
 //! Adding a page module: add one line to [`PARSERS`].
@@ -35,14 +36,17 @@ use swi_portal::modules::{
 };
 use swi_portal::{
     engine,
-    modules::{absent_hours, attendance, capture_file_name, hostel, mentor_meetings, Page},
+    modules::{
+        absent_hours, attendance, capture_file_name, hostel, hostel_attendance, mentor_meetings,
+        Page,
+    },
     ClientConfig, FetchResult, PageId, PortalClient,
 };
 // fees (phases 13, 14)
 use swi_portal::modules as fees;
 // academics extras
 use swi_portal::modules as extras;
-// hour-wise attendance, hostel attendance / absences, fee receipts, amount issued
+// hour-wise attendance, hostel attendance / absences, fee receipts
 use swi_portal::modules as extra;
 
 type Parser = fn(&str) -> FetchResult<Value>;
@@ -76,7 +80,7 @@ const PARSERS: &[(PageId, Parser)] = &[
         erased::<fees::fee_due_resource::FeeDueResource>,
     ),
     // ── end fees ──
-    // ── hour-wise attendance, hostel attendance / absences, fee receipts, amount issued ──
+    // ── hour-wise attendance, hostel attendance / absences, fee receipts ──
     (
         PageId::HourWiseAttendance,
         erased::<extra::hour_wise::HourWiseAttendance>,
@@ -96,10 +100,6 @@ const PARSERS: &[(PageId, Parser)] = &[
     (
         PageId::FeeReceipts,
         erased::<extra::fee_receipts::FeeReceipts>,
-    ),
-    (
-        PageId::AmountIssued,
-        erased::<extra::amount_issued::AmountIssuedPage>,
     ),
     // ── end hour-wise / hostel / receipts ──
     // ── academics ──
@@ -172,17 +172,19 @@ async fn main() {
         print_list();
         return;
     }
-    let pages: Vec<PageId> = if selector == "all" {
-        PageId::ALL.to_vec()
+    let (pages, extras): (Vec<PageId>, Vec<&Extra>) = if selector == "all" {
+        (PageId::ALL.to_vec(), EXTRAS.iter().collect())
+    } else if let Some(e) = EXTRAS.iter().find(|e| e.name == selector) {
+        (Vec::new(), vec![e])
     } else {
         match PageId::from_name(selector) {
-            Some(p) => vec![p],
+            Some(p) => (vec![p], Vec::new()),
             None => exit(&format!("unknown page `{selector}`; try `list`")),
         }
     };
     match offline {
-        Some(dir) => run_offline(&dir, &pages),
-        None => run_live(&pages).await,
+        Some(dir) => run_offline(&dir, &pages, &extras),
+        None => run_live(&pages, &extras).await,
     }
 }
 
@@ -196,10 +198,48 @@ fn print_list() {
         };
         println!("{:<24} {has:<8} {}", id.name(), id.path());
     }
+    for e in EXTRAS {
+        println!("{:<24} {:<8} {} ({})", e.name, "yes", e.path, e.note);
+    }
+}
+
+/// A capture that is not a plain `PageId` GET.
+struct Extra {
+    /// Selector name.
+    name: &'static str,
+    /// Request path (its capture file name comes from `capture_file_name`).
+    path: &'static str,
+    /// How it is requested.
+    note: &'static str,
+    parse: Parser,
+}
+
+/// Non-GET captures saved by the `capture` example.
+const EXTRAS: &[Extra] = &[Extra {
+    name: hostel_attendance::LOGS_PAGE,
+    path: swi_portal::http::HOSTEL_ATTENDANCE_DATA_PATH,
+    note: "read-only date-filter POST, current semester, student portal",
+    parse: hostel_logs,
+}];
+
+fn hostel_logs(html: &str) -> FetchResult<Value> {
+    hostel_attendance::parse_logs(html).map(|v| serde_json::to_value(v).expect("serializes"))
+}
+
+/// Live fetch of an extra (only `hostel_logs` so far).
+async fn fetch_extra(client: &PortalClient, session: &swi_portal::Session, extra: &Extra) -> Value {
+    if extra.name != hostel_attendance::LOGS_PAGE {
+        return json!("no live fetch for this capture");
+    }
+    let (from, to) = hostel_attendance::semester_range(hostel_attendance::today_ist());
+    match client.hostel_attendance(session, from, to).await {
+        Ok(r) => serde_json::to_value(r).expect("result serializes"),
+        Err(e) => json!({ "call_error": e }),
+    }
 }
 
 /// Parse captured files. The engine's validation runs exactly as it would live (status 200).
-fn run_offline(dir: &Path, pages: &[PageId]) {
+fn run_offline(dir: &Path, pages: &[PageId], extras: &[&Extra]) {
     let mut out = Vec::new();
     for id in pages {
         let candidates = [
@@ -229,15 +269,35 @@ fn run_offline(dir: &Path, pages: &[PageId]) {
         };
         out.push(json!({ "page": id.name(), "file": file_name, "result": result }));
     }
+    for extra in extras {
+        let file_name = capture_file_name(extra.path);
+        let file = dir.join(&file_name);
+        if !file.is_file() {
+            out.push(json!({ "page": extra.name, "file": null, "result": "no capture" }));
+            continue;
+        }
+        let bytes = match std::fs::read(&file) {
+            Ok(b) => b,
+            Err(e) => exit(&format!("cannot read {}: {e}", file.display())),
+        };
+        let result = serde_json::to_value(engine::parse_validated(
+            extra.name,
+            200,
+            &bytes,
+            extra.parse,
+        ))
+        .expect("result serializes");
+        out.push(json!({ "page": extra.name, "file": file_name, "result": result }));
+    }
     print_json(&Value::Array(out));
 }
 
-async fn run_live(pages: &[PageId]) {
+async fn run_live(pages: &[PageId], extras: &[&Extra]) {
     let runnable: Vec<(PageId, Parser)> = pages
         .iter()
         .filter_map(|id| parser_for(*id).map(|p| (*id, p)))
         .collect();
-    if runnable.is_empty() {
+    if runnable.is_empty() && extras.is_empty() {
         println!("no parser implemented yet for the requested page(s); not logging in.");
         println!(
             "capture pages with the `capture` example, then develop parsers with --offline.\n"
@@ -265,6 +325,12 @@ async fn run_live(pages: &[PageId]) {
             Err(e) => json!({ "call_error": e }),
         };
         out.push(json!({ "page": id.name(), "result": result }));
+    }
+    if kind == swi_portal::PortalKind::Student {
+        for extra in extras {
+            let result = fetch_extra(&client, &session, extra).await;
+            out.push(json!({ "page": extra.name, "result": result }));
+        }
     }
     print_json(&Value::Array(out));
     if let Err(e) = client.logout(&session).await {

@@ -6,7 +6,8 @@ use async_trait::async_trait;
 pub enum HttpMethod {
     /// Read-only fetch.
     Get,
-    /// Only the login form uses this; the portal layer refuses it anywhere else.
+    /// Only the login form and the read-only hostel attendance date filter use this; the portal
+    /// layer refuses it anywhere else.
     Post,
 }
 

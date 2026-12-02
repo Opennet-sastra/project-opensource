@@ -72,8 +72,7 @@ pub mod fee_collections;
 pub mod fee_due;
 pub mod fee_due_resource;
 // ── end fees ──
-// ── hour-wise attendance, hostel attendance / absences, fee receipts, amount issued ──
-pub mod amount_issued;
+// ── hour-wise attendance, hostel attendance / absences, fee receipts ──
 pub mod fee_receipts;
 pub mod generic_table;
 pub mod hostel_absence;
@@ -187,15 +186,13 @@ pub enum PageId {
     MentorParent,
     /// Mentor details on the student portal (resource 43).
     MentorStudent,
-    // ── hostel absences, fee receipts, amount issued ──
+    // ── hostel absences, fee receipts ──
     /// Hostel "Absent Abstract" (resource 32).
     HostelAbsentAbstract,
     /// Hostel "Absent Details" (resource 33).
     HostelAbsentDetails,
     /// Fee receipts with receipt numbers (resource 39). Student portal only.
     FeeReceipts,
-    /// "SCHOLARSHIP AMOUNT ISSUED" (resource 71).
-    AmountIssued,
 }
 
 /// Path of the generic resource dispatcher page (`getStudentDetails(N)` in the sidebar).
@@ -207,10 +204,11 @@ pub const CAPTURE_RESOURCE_IDS: std::ops::RangeInclusive<u32> = 1..=30;
 /// Sidebar resource ids outside [`CAPTURE_RESOURCE_IDS`], read from both portals' sidebars:
 /// 32 absent abstract (hostel), 33 absent details (hostel), 37 hall ticket, 39 fee receipts,
 /// 40 current-semester courses, 41/43 mentor (parent/student), 42/59 index card (parent/student),
-/// 57 end-semester assessment, 61 arrear details, 71 amount issued.
+/// 57 end-semester assessment, 61 arrear details. (71 "Amount Issued" is out of scope by owner
+/// decision, so it is not captured.)
 /// Action pages (35 exam-centre choice, 64 event registration, 72 payment acknowledgement) are
 /// denylisted instead.
-pub const CAPTURE_EXTRA_RESOURCE_IDS: &[u32] = &[32, 33, 37, 39, 40, 41, 42, 43, 57, 59, 61, 71];
+pub const CAPTURE_EXTRA_RESOURCE_IDS: &[u32] = &[32, 33, 37, 39, 40, 41, 42, 43, 57, 59, 61];
 
 /// Path of resource `id` on the dispatcher page.
 pub fn resource_path(id: u32) -> String {
@@ -254,11 +252,10 @@ impl PageId {
         Self::Arrears,
         Self::MentorParent,
         Self::MentorStudent,
-        // hostel absences, fee receipts, amount issued
+        // hostel absences, fee receipts
         Self::HostelAbsentAbstract,
         Self::HostelAbsentDetails,
         Self::FeeReceipts,
-        Self::AmountIssued,
     ];
 
     /// Path relative to the portal base.
@@ -300,11 +297,10 @@ impl PageId {
             Self::Arrears => "resource/StudentDetailsResources.jsp?resourceid=61",
             Self::MentorParent => "resource/StudentDetailsResources.jsp?resourceid=41",
             Self::MentorStudent => "resource/StudentDetailsResources.jsp?resourceid=43",
-            // hostel absences, fee receipts, amount issued
+            // hostel absences, fee receipts
             Self::HostelAbsentAbstract => "resource/StudentDetailsResources.jsp?resourceid=32",
             Self::HostelAbsentDetails => "resource/StudentDetailsResources.jsp?resourceid=33",
             Self::FeeReceipts => "resource/StudentDetailsResources.jsp?resourceid=39",
-            Self::AmountIssued => "resource/StudentDetailsResources.jsp?resourceid=71",
         }
     }
 
@@ -345,11 +341,10 @@ impl PageId {
             Self::Arrears => "arrears",
             Self::MentorParent => "mentor_parent",
             Self::MentorStudent => "mentor_student",
-            // hostel absences, fee receipts, amount issued
+            // hostel absences, fee receipts
             Self::HostelAbsentAbstract => "hostel_absent_abstract",
             Self::HostelAbsentDetails => "hostel_absent_details",
             Self::FeeReceipts => "fee_receipts",
-            Self::AmountIssued => "amount_issued",
         }
     }
 

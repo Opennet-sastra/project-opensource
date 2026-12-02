@@ -295,6 +295,21 @@ pub async fn fetch_index(
     client.fetch::<FeeDueIndex>(session).await
 }
 
+/// Fetch and parse the due page of one known institution (`Feedue.jsp?arg=N`), without the
+/// index.
+pub async fn fetch_institution(
+    client: &PortalClient,
+    session: &Session,
+    institution: FeeInstitution,
+) -> Result<FetchResult<Vec<FeeDue>>> {
+    let name = institution.page().name();
+    client
+        .fetch_path(session, name, &due_path(institution.arg()), |html| {
+            parse_due(name, html)
+        })
+        .await
+}
+
 /// Fetch and parse the due page of one index tab.
 pub async fn fetch(
     client: &PortalClient,

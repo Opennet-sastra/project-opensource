@@ -82,6 +82,54 @@ fn resource_id(lowered: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
+/// The data endpoint of the hostel attendance page (`academy/HostelAttendance.jsp`). Its
+/// `Generate` button POSTs the chosen date range here as an XHR and shows the returned
+/// `#tblInbox` table.
+pub const HOSTEL_ATTENDANCE_DATA_PATH: &str = "academy/HostelAttendanceInner.jsp";
+
+/// The page that hosts the hostel attendance form (the `referer` of its XHR).
+const HOSTEL_ATTENDANCE_FORM_PATH: &str = "academy/HostelAttendance.jsp";
+
+/// **The one exception to "GET only" (besides the login POST)**, approved by the project owner:
+/// the hostel attendance data XHR. True only when **all** of these hold:
+///
+/// * the portal is the **student** portal (the parent portal has no such page);
+/// * `path` is exactly [`HOSTEL_ATTENDANCE_DATA_PATH`] (no query string, no other page);
+/// * `form` has exactly three fields, each once: `iden=1`, `hdnFromDate` and `hdnToDate`,
+///   both strict ISO dates (`YYYY-MM-DD`) with from ≤ to.
+///
+/// Why this is read-only: the request only filters the student's own check-in/out log by a
+/// date range (the page's own `funView()` sends exactly these fields); it creates, changes or
+/// submits nothing. Every other POST, and this path with any other field or value, is refused
+/// before a request is made.
+pub fn is_allowed_read_post(kind: PortalKind, path: &str, form: &[(String, String)]) -> bool {
+    if kind != PortalKind::Student || path != HOSTEL_ATTENDANCE_DATA_PATH || form.len() != 3 {
+        return false;
+    }
+    let field = |name: &str| -> Option<&str> {
+        let mut values = form
+            .iter()
+            .filter(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str());
+        let first = values.next()?;
+        values.next().is_none().then_some(first)
+    };
+    let (Some("1"), Some(from), Some(to)) =
+        (field("iden"), field("hdnFromDate"), field("hdnToDate"))
+    else {
+        return false;
+    };
+    matches!((iso_date(from), iso_date(to)), (Some(f), Some(t)) if f <= t)
+}
+
+/// A strict `YYYY-MM-DD` date (exactly ten characters, so no padding variants or suffixes).
+fn iso_date(text: &str) -> Option<chrono::NaiveDate> {
+    if text.len() != 10 {
+        return None;
+    }
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok()
+}
+
 fn refuse_forbidden(url: &str) -> Result<()> {
     if is_forbidden_path(url) {
         Err(Error::Configuration(
@@ -163,6 +211,56 @@ impl Transport {
             .await?;
         absorb_cookies(&response, session);
         Ok(response)
+    }
+
+    /// POST a read-only filter form: only what [`is_allowed_read_post`] accepts (the hostel
+    /// attendance date range), anything else is `Err(Configuration)` before any request.
+    /// Sent like the page's own XHR (`X-Requested-With`, the form page as `referer`); redirects
+    /// are **not** followed (the response is returned as is); transient failures are retried
+    /// (the request changes nothing, so repeating it is safe).
+    pub(crate) async fn post_read_form(
+        &self,
+        path: &str,
+        form: Vec<(String, String)>,
+        session: &mut Session,
+    ) -> Result<HttpResponse> {
+        if !is_allowed_read_post(self.kind, path, &form) {
+            return Err(Error::Configuration(
+                "refusing a POST other than the hostel attendance date filter".into(),
+            ));
+        }
+        let url = resolve(self.base_url(), path)?;
+        refuse_forbidden(&url)?;
+        let referer = resolve(self.base_url(), HOSTEL_ATTENDANCE_FORM_PATH)?;
+        let retry = &self.config.retry;
+        let mut attempt = 1;
+        loop {
+            let mut headers = base_headers(session);
+            headers.push(("origin".into(), format!("https://{HOST}")));
+            headers.push(("referer".into(), referer.clone()));
+            headers.push(("x-requested-with".into(), "XMLHttpRequest".into()));
+            let sent = self
+                .send_once(HttpRequest {
+                    method: HttpMethod::Post,
+                    url: url.clone(),
+                    headers,
+                    form: form.clone(),
+                })
+                .await;
+            match sent {
+                Err(e) if e.is_transient() && attempt < retry.max_attempts => {
+                    let delay = retry.base_delay * 2u32.pow(attempt - 1);
+                    log::debug!("transient failure, retrying in {delay:?} (attempt {attempt})");
+                    tokio::time::sleep(delay).await;
+                    attempt += 1;
+                }
+                Err(e) => return Err(e),
+                Ok(response) => {
+                    absorb_cookies(&response, session);
+                    return check_status(response);
+                }
+            }
+        }
     }
 
     async fn get_following_redirects(
@@ -360,6 +458,107 @@ mod tests {
         ] {
             assert!(!is_forbidden_path(path), "{path} should be allowed");
         }
+    }
+
+    fn form(fields: &[(&str, &str)]) -> Vec<(String, String)> {
+        fields
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn only_the_hostel_attendance_filter_may_be_posted() {
+        let ok = form(&[
+            ("iden", "1"),
+            ("hdnFromDate", "2026-07-01"),
+            ("hdnToDate", "2026-12-31"),
+        ]);
+        let student = PortalKind::Student;
+        assert!(is_allowed_read_post(
+            student,
+            HOSTEL_ATTENDANCE_DATA_PATH,
+            &ok
+        ));
+        // Field order does not matter; one day is a valid range.
+        let one_day = form(&[
+            ("hdnToDate", "2026-07-01"),
+            ("iden", "1"),
+            ("hdnFromDate", "2026-07-01"),
+        ]);
+        assert!(is_allowed_read_post(
+            student,
+            HOSTEL_ATTENDANCE_DATA_PATH,
+            &one_day
+        ));
+
+        // Other portals and other paths.
+        assert!(!is_allowed_read_post(
+            PortalKind::Parent,
+            HOSTEL_ATTENDANCE_DATA_PATH,
+            &ok
+        ));
+        for path in [
+            "academy/HostelAttendance.jsp",
+            "academy/HostelAttendanceInner.jsp?iden=1",
+            "/sastrapwi/academy/HostelAttendanceInner.jsp",
+            "academy/hostelattendanceinner.jsp",
+            "accounts/FeedueInner.jsp",
+            "academy/StudentsGrievances.jsp",
+            "",
+        ] {
+            assert!(!is_allowed_read_post(student, path, &ok), "{path}");
+        }
+
+        // This path with other fields or values.
+        for bad in [
+            form(&[]),
+            form(&[("iden", "1"), ("hdnFromDate", "2026-07-01")]),
+            form(&[
+                ("iden", "2"),
+                ("hdnFromDate", "2026-07-01"),
+                ("hdnToDate", "2026-12-31"),
+            ]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "01-07-2026"),
+                ("hdnToDate", "2026-12-31"),
+            ]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "2026-7-1"),
+                ("hdnToDate", "2026-12-31"),
+            ]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "2026-02-30"),
+                ("hdnToDate", "2026-12-31"),
+            ]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "2026-12-31"),
+                ("hdnToDate", "2026-07-01"),
+            ]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "2026-07-01"),
+                ("hdnToDate", "2026-12-31"),
+                ("action", "save"),
+            ]),
+            form(&[("iden", "1"), ("iden", "1"), ("hdnToDate", "2026-12-31")]),
+            form(&[
+                ("iden", "1"),
+                ("hdnFromDate", "2026-07-01'"),
+                ("hdnToDate", "2026-12-31"),
+            ]),
+        ] {
+            assert!(
+                !is_allowed_read_post(student, HOSTEL_ATTENDANCE_DATA_PATH, &bad),
+                "{bad:?}"
+            );
+        }
+        // The endpoint is not on the GET denylist either way.
+        assert!(!is_forbidden_path(HOSTEL_ATTENDANCE_DATA_PATH));
     }
 
     #[test]

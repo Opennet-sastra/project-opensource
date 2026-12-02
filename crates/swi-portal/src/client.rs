@@ -1,9 +1,13 @@
 use crate::{
     auth, engine,
     engine::PageState,
-    http::{ReqwestClient, Transport},
-    modules::Page,
+    http::{ReqwestClient, Transport, HOSTEL_ATTENDANCE_DATA_PATH},
+    modules::{
+        hostel_attendance::{self, HostelLogEntry},
+        Page,
+    },
 };
+use chrono::NaiveDate;
 use std::sync::Arc;
 use swi_core::{
     CaptchaSolver, ClientConfig, Credentials, Error, FetchResult, HttpClient, PortalKind, Result,
@@ -13,8 +17,9 @@ use swi_core::{
 /// Entry point to one portal (student or parent). Cheap to share behind an `Arc`.
 ///
 /// Every request goes through the same safety layer whichever portal is chosen: https and
-/// `webstream.sastra.edu` only, GET only (plus the single login POST), a denylist of
-/// state-changing pages, polite pacing, and expiry detection.
+/// `webstream.sastra.edu` only, GET only (plus the login POST and the owner-approved,
+/// read-only hostel attendance date filter, see [`hostel_attendance`](Self::hostel_attendance)),
+/// a denylist of state-changing pages, polite pacing, and expiry detection.
 pub struct PortalClient {
     transport: Transport,
 }
@@ -132,6 +137,82 @@ impl PortalClient {
         engine::fetch(&self.transport, session, page, path, parse).await
     }
 
+    /// Hostel check-in/out log for `from..=to` (student portal only).
+    ///
+    /// Sends the page's own date-filter XHR, `POST academy/HostelAttendanceInner.jsp` with
+    /// `iden=1`, `hdnFromDate`, `hdnToDate`: the one read-only POST the transport allows
+    /// besides login (see [`is_allowed_read_post`](crate::http::is_allowed_read_post)). The
+    /// response runs through the usual validation (empty 404 / login form → session expired)
+    /// and [`hostel_attendance::parse_logs`](crate::modules::hostel_attendance::parse_logs).
+    /// A redirect answer is reported as `SessionExpired` (an XHR endpoint only redirects a dead
+    /// session to the login page).
+    ///
+    /// The outer `Err` is `Configuration` for the parent portal or `from > to`.
+    pub async fn hostel_attendance(
+        &self,
+        session: &Session,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<FetchResult<Vec<HostelLogEntry>>> {
+        let name = hostel_attendance::LOGS_PAGE;
+        match self.hostel_attendance_response(session, from, to).await {
+            Ok(r) if (300..400).contains(&r.status) => {
+                Ok(FetchResult::failed(Error::SessionExpired))
+            }
+            Ok(r) => Ok(engine::parse_validated(
+                name,
+                r.status,
+                &r.body,
+                hostel_attendance::parse_logs,
+            )),
+            Err(e @ (Error::Cancelled | Error::Configuration(_))) => Err(e),
+            Err(e) => Ok(FetchResult::failed(e)),
+        }
+    }
+
+    /// [`hostel_attendance`](Self::hostel_attendance) without parsing, for capture tools.
+    /// `path` of the result is [`HOSTEL_ATTENDANCE_DATA_PATH`](crate::http::HOSTEL_ATTENDANCE_DATA_PATH).
+    pub async fn hostel_attendance_raw(
+        &self,
+        session: &Session,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<RawPage> {
+        let response = self.hostel_attendance_response(session, from, to).await?;
+        Ok(RawPage {
+            path: HOSTEL_ATTENDANCE_DATA_PATH.to_owned(),
+            status: response.status,
+            state: engine::classify(response.status, &response.body),
+            body: response.body,
+        })
+    }
+
+    async fn hostel_attendance_response(
+        &self,
+        session: &Session,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<swi_core::HttpResponse> {
+        if self.kind() != PortalKind::Student {
+            return Err(Error::Configuration(
+                "hostel attendance exists on the student portal only".into(),
+            ));
+        }
+        if from > to {
+            return Err(Error::Configuration(
+                "hostel attendance range starts after it ends".into(),
+            ));
+        }
+        let mut working = session.clone();
+        self.transport
+            .post_read_form(
+                HOSTEL_ATTENDANCE_DATA_PATH,
+                hostel_attendance::form_fields(from, to),
+                &mut working,
+            )
+            .await
+    }
+
     /// GET `path` and return the raw response with its [`PageState`], without parsing. For
     /// capture tools. The denylist and logout guard still apply (as `Err(Configuration)`);
     /// transport-level failures (network, 401/403, 429, 5xx) are the `Err` too.
@@ -165,6 +246,7 @@ mod tests {
     struct Fake {
         responses: Mutex<Vec<HttpResponse>>,
         seen: Mutex<Vec<String>>,
+        requests: Mutex<Vec<HttpRequest>>,
     }
 
     impl Fake {
@@ -173,16 +255,21 @@ mod tests {
             Arc::new(Self {
                 responses: Mutex::new(responses),
                 seen: Mutex::new(Vec::new()),
+                requests: Mutex::new(Vec::new()),
             })
         }
         fn seen(&self) -> Vec<String> {
             self.seen.lock().unwrap().clone()
+        }
+        fn requests(&self) -> Vec<HttpRequest> {
+            self.requests.lock().unwrap().clone()
         }
     }
 
     #[async_trait]
     impl HttpClient for Fake {
         async fn send(&self, request: HttpRequest) -> Result<HttpResponse> {
+            self.requests.lock().unwrap().push(request.clone());
             self.seen.lock().unwrap().push(request.url);
             self.responses.lock().unwrap().pop().ok_or(Error::Network {
                 context: "test".into(),
@@ -323,6 +410,125 @@ mod tests {
             ));
         }
         assert_eq!(fake.seen().len(), 0);
+    }
+
+    fn ymd(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    const INBOX: &str = r#"<table id="tblInbox"><tr><th>Date</th><th>Log Time</th><th>Status</th></tr>
+        <tr><td>03-07-2030</td><td>21:05</td><td>IN</td></tr></table>"#;
+
+    #[tokio::test]
+    async fn hostel_attendance_posts_the_date_filter_only() {
+        let fake = Fake::new(vec![ok(200, INBOX)]);
+        let client = PortalClient::with_http(fake.clone(), fast());
+        let r = client
+            .hostel_attendance(&session(), ymd(2030, 7, 1), ymd(2030, 12, 31))
+            .await
+            .unwrap();
+        let FetchResult::Fresh(rows) = r else {
+            panic!("expected Fresh, got {r:?}");
+        };
+        assert_eq!(rows[0].date.value, ymd(2030, 7, 3));
+        let reqs = fake.requests();
+        assert_eq!(reqs.len(), 1);
+        let req = &reqs[0];
+        assert_eq!(req.method, swi_core::HttpMethod::Post);
+        assert_eq!(
+            req.url,
+            "https://webstream.sastra.edu/sastrapwi/academy/HostelAttendanceInner.jsp"
+        );
+        let form: Vec<(&str, &str)> = req
+            .form
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(
+            form,
+            [
+                ("iden", "1"),
+                ("hdnFromDate", "2030-07-01"),
+                ("hdnToDate", "2030-12-31")
+            ]
+        );
+        let header = |name: &str| {
+            req.headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(header("x-requested-with"), Some("XMLHttpRequest"));
+        assert_eq!(
+            header("referer"),
+            Some("https://webstream.sastra.edu/sastrapwi/academy/HostelAttendance.jsp")
+        );
+        assert_eq!(header("cookie"), Some("JSESSIONID=X"));
+    }
+
+    #[tokio::test]
+    async fn hostel_attendance_is_refused_without_a_request() {
+        let fake = Fake::new(vec![]);
+        let parent = PortalClient::with_http_for(PortalKind::Parent, fake.clone(), fast());
+        let r = parent
+            .hostel_attendance(&session(), ymd(2030, 7, 1), ymd(2030, 7, 2))
+            .await;
+        assert!(matches!(r, Err(Error::Configuration(_))));
+        let student = PortalClient::with_http(fake.clone(), fast());
+        let r = student
+            .hostel_attendance(&session(), ymd(2030, 7, 2), ymd(2030, 7, 1))
+            .await;
+        assert!(matches!(r, Err(Error::Configuration(_))));
+        // The transport refuses any other POST, and this path with other fields.
+        let good = hostel_attendance::form_fields(ymd(2030, 7, 1), ymd(2030, 7, 2));
+        let mut extra = good.clone();
+        extra.push(("hdnAction".into(), "save".into()));
+        for (path, form) in [
+            ("accounts/FeedueInner.jsp", good.clone()),
+            ("academy/HostelAttendance.jsp", good.clone()),
+            ("academy/StudentsGrievances.jsp", good.clone()),
+            (HOSTEL_ATTENDANCE_DATA_PATH, extra),
+            (HOSTEL_ATTENDANCE_DATA_PATH, Vec::new()),
+        ] {
+            let r = student
+                .transport
+                .post_read_form(path, form, &mut session())
+                .await;
+            assert!(matches!(r, Err(Error::Configuration(_))), "{path}");
+        }
+        assert!(fake.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn hostel_attendance_detects_expiry() {
+        let redirect = HttpResponse {
+            status: 302,
+            headers: vec![("location".into(), "/sastrapwi/".into())],
+            body: Vec::new(),
+        };
+        let fake = Fake::new(vec![
+            redirect,
+            ok(404, ""),
+            ok(200, "<form id=\"frmLogin\">"),
+        ]);
+        let client = PortalClient::with_http(fake.clone(), fast());
+        for _ in 0..3 {
+            let r = client
+                .hostel_attendance(&session(), ymd(2030, 7, 1), ymd(2030, 7, 2))
+                .await
+                .unwrap();
+            assert_eq!(r, FetchResult::failed(Error::SessionExpired));
+        }
+        // The redirect was not followed.
+        assert_eq!(fake.requests().len(), 3);
+        let raw = PortalClient::with_http(Fake::new(vec![ok(200, INBOX)]), fast())
+            .hostel_attendance_raw(&session(), ymd(2030, 7, 1), ymd(2030, 7, 2))
+            .await
+            .unwrap();
+        assert_eq!(
+            (raw.path.as_str(), raw.state),
+            ("academy/HostelAttendanceInner.jsp", PageState::Ok)
+        );
     }
 
     #[tokio::test]
