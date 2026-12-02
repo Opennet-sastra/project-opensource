@@ -60,22 +60,19 @@
 
 use swi_core::FetchResult;
 
-// ── attendance + hostel pages (resources 3, 7, 15, 25) ──────────────────────
+// ── attendance + hostel pages (resources 3, 7, 25) ──────────────────────
 pub mod absent_hours;
 pub mod attendance;
 pub mod empty_state;
 pub mod hostel;
-pub mod mentor_meetings;
 // ── end attendance + hostel pages ───────────────────────────────────────────
 // ── fees (phases 13, 14) ──
 pub mod fee_collections;
 pub mod fee_due;
 pub mod fee_due_resource;
 // ── end fees ──
-// ── hour-wise attendance, hostel attendance / absences, fee receipts ──
+// ── hour-wise attendance, hostel attendance, fee receipts ──
 pub mod fee_receipts;
-pub mod generic_table;
-pub mod hostel_absence;
 pub mod hostel_attendance;
 pub mod hour_wise;
 // ── end hour-wise / hostel / receipts ──
@@ -163,16 +160,11 @@ pub enum PageId {
     HostelAttendance,
     /// Course registration (current-semester courses).
     CourseRegistration,
-    // ── attendance + hostel additions ──
-    /// Mentor meeting details (resource 15).
-    MentorMeetings,
     // ── academics ──
     /// "GENERAL PROFILE" (resource 1): name, register no, photo.
     GeneralProfile,
     /// Nominal roll: subjects appearing for the end-semester exams (resource 29).
     NominalRoll,
-    /// End-semester hall plan: venue/seat (resource 27).
-    HallPlan,
     // ── academics extras ──
     /// "COURSES (CURRENT SEMESTER)" with faculty and GCR code (resource 40).
     CurrentCourses,
@@ -186,11 +178,7 @@ pub enum PageId {
     MentorParent,
     /// Mentor details on the student portal (resource 43).
     MentorStudent,
-    // ── hostel absences, fee receipts ──
-    /// Hostel "Absent Abstract" (resource 32).
-    HostelAbsentAbstract,
-    /// Hostel "Absent Details" (resource 33).
-    HostelAbsentDetails,
+    // ── fee receipts ──
     /// Fee receipts with receipt numbers (resource 39). Student portal only.
     FeeReceipts,
 }
@@ -202,13 +190,13 @@ pub const RESOURCE_PATH: &str = "resource/StudentDetailsResources.jsp";
 pub const CAPTURE_RESOURCE_IDS: std::ops::RangeInclusive<u32> = 1..=30;
 
 /// Sidebar resource ids outside [`CAPTURE_RESOURCE_IDS`], read from both portals' sidebars:
-/// 32 absent abstract (hostel), 33 absent details (hostel), 37 hall ticket, 39 fee receipts,
+/// 37 hall ticket, 39 fee receipts,
 /// 40 current-semester courses, 41/43 mentor (parent/student), 42/59 index card (parent/student),
-/// 57 end-semester assessment, 61 arrear details. (71 "Amount Issued" is out of scope by owner
-/// decision, so it is not captured.)
+/// 57 end-semester assessment, 61 arrear details. (32/33 hostel absences and 71 "Amount Issued"
+/// are out of scope by owner decision, so they are not captured.)
 /// Action pages (35 exam-centre choice, 64 event registration, 72 payment acknowledgement) are
 /// denylisted instead.
-pub const CAPTURE_EXTRA_RESOURCE_IDS: &[u32] = &[32, 33, 37, 39, 40, 41, 42, 43, 57, 59, 61];
+pub const CAPTURE_EXTRA_RESOURCE_IDS: &[u32] = &[37, 39, 40, 41, 42, 43, 57, 59, 61];
 
 /// Path of resource `id` on the dispatcher page.
 pub fn resource_path(id: u32) -> String {
@@ -239,12 +227,9 @@ impl PageId {
         Self::Hostel,
         Self::HostelAttendance,
         Self::CourseLog,
-        // attendance + hostel additions
-        Self::MentorMeetings,
         // academics
         Self::GeneralProfile,
         Self::NominalRoll,
-        Self::HallPlan,
         // academics extras
         Self::CurrentCourses,
         Self::EndSemAssessment,
@@ -252,9 +237,7 @@ impl PageId {
         Self::Arrears,
         Self::MentorParent,
         Self::MentorStudent,
-        // hostel absences, fee receipts
-        Self::HostelAbsentAbstract,
-        Self::HostelAbsentDetails,
+        // fee receipts
         Self::FeeReceipts,
     ];
 
@@ -284,12 +267,9 @@ impl PageId {
             Self::InternalMarkDetails => "studentInternalMarkDetails.jsp",
             Self::HostelAttendance => "academy/HostelAttendance.jsp",
             Self::CourseRegistration => "StudentCourseRegistrationIndex.jsp",
-            // attendance + hostel additions
-            Self::MentorMeetings => "resource/StudentDetailsResources.jsp?resourceid=15",
             // academics
             Self::GeneralProfile => "resource/StudentDetailsResources.jsp?resourceid=1",
             Self::NominalRoll => "resource/StudentDetailsResources.jsp?resourceid=29",
-            Self::HallPlan => "resource/StudentDetailsResources.jsp?resourceid=27",
             // academics extras
             Self::CurrentCourses => "resource/StudentDetailsResources.jsp?resourceid=40",
             Self::EndSemAssessment => "resource/StudentDetailsResources.jsp?resourceid=57",
@@ -297,9 +277,7 @@ impl PageId {
             Self::Arrears => "resource/StudentDetailsResources.jsp?resourceid=61",
             Self::MentorParent => "resource/StudentDetailsResources.jsp?resourceid=41",
             Self::MentorStudent => "resource/StudentDetailsResources.jsp?resourceid=43",
-            // hostel absences, fee receipts
-            Self::HostelAbsentAbstract => "resource/StudentDetailsResources.jsp?resourceid=32",
-            Self::HostelAbsentDetails => "resource/StudentDetailsResources.jsp?resourceid=33",
+            // fee receipts
             Self::FeeReceipts => "resource/StudentDetailsResources.jsp?resourceid=39",
         }
     }
@@ -328,12 +306,9 @@ impl PageId {
             Self::InternalMarkDetails => "internal_mark_details",
             Self::HostelAttendance => "hostel_attendance",
             Self::CourseRegistration => "course_registration",
-            // attendance + hostel additions
-            Self::MentorMeetings => "mentor_meetings",
             // academics
             Self::GeneralProfile => "general_profile",
             Self::NominalRoll => "nominal_roll",
-            Self::HallPlan => "hall_plan",
             // academics extras
             Self::CurrentCourses => "current_courses",
             Self::EndSemAssessment => "end_sem_assessment",
@@ -341,9 +316,7 @@ impl PageId {
             Self::Arrears => "arrears",
             Self::MentorParent => "mentor_parent",
             Self::MentorStudent => "mentor_student",
-            // hostel absences, fee receipts
-            Self::HostelAbsentAbstract => "hostel_absent_abstract",
-            Self::HostelAbsentDetails => "hostel_absent_details",
+            // fee receipts
             Self::FeeReceipts => "fee_receipts",
         }
     }

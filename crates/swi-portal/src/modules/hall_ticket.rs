@@ -6,7 +6,7 @@
 //! page, an acknowledgement checkbox and a `Print Hall Ticket` button. **No exam rows**
 //! (no per-subject date, venue or seat): the button opens `academy/PrintReport.jsp` in a new
 //! window, enabled client-side once the checkbox is ticked. That report is not captured yet;
-//! exam venue/seat keep coming from the hall plan (resource 27).
+//! exam venue/seat are not available (the hall plan, resource 27, is out of scope).
 
 use crate::{
     engine,

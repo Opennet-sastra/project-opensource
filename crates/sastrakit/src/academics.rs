@@ -9,7 +9,7 @@
 //! | [`InternalMarks`] | resource 22 | `replace_internal_marks` |
 //! | [`Grades`] | resource 28 | `replace_grades` |
 //! | [`SemesterResults`] | resource 28 (SGPA table, CGPA row) | `replace_semester_results` |
-//! | [`ExamSchedule`] | resources 23 + 29 (+ 27 hall plan) | `replace_exam_schedule` |
+//! | [`ExamSchedule`] | resources 23 + 29 | `replace_exam_schedule` |
 //!
 //! Current-semester resources are written for the **stored** `current_semester` (set by
 //! [`Profile`], which therefore runs first in [`SYNC_PRIORITY`](crate::SYNC_PRIORITY)), the same
@@ -28,7 +28,7 @@ use swi_portal::{
     modules::{
         courses::{self, Course},
         current_courses::{self, CurrentCourse},
-        exam_schedule::{self, HallPlanEntry, NominalRollEntry, ScheduledExam},
+        exam_schedule::{self, NominalRollEntry, ScheduledExam},
         grades::{self, Grades as GradesReport},
         internal_marks::{self, InternalMarks as MarksReport},
         profile::{self, HomeInfo},
@@ -543,12 +543,11 @@ impl PortalResource for SemesterResults {
 
 // ── exam schedule ──────────────────────────────────────────────────────────
 
-/// The three exam pages of one sync.
+/// The two exam pages of one sync.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ExamPages {
     pub schedule: Vec<ScheduledExam>,
     pub roll: Vec<NominalRollEntry>,
-    pub hall_plan: Vec<HallPlanEntry>,
 }
 
 /// Fresh data, or empty for `Empty`; `Err` for a failure.
@@ -560,9 +559,9 @@ fn data_or_empty<T: Default>(r: FetchResult<T>) -> Result<T, swi_core::Error> {
     }
 }
 
-/// Resources 23 (schedule) + 29 (nominal roll, subjects without a date yet) + 27 (hall plan:
-/// venue/seat, best effort) → `replace_exam_schedule`. The schedule and roll must succeed; a
-/// hall-plan failure is logged and ignored (its published layout is not captured yet).
+/// Resources 23 (schedule) + 29 (nominal roll, subjects without a date yet) →
+/// `replace_exam_schedule`. Both must succeed. Venue and seat stay `None`: the schedule page
+/// does not show them (the hall plan, resource 27, is out of scope by owner decision).
 pub(crate) struct ExamSchedule;
 
 #[async_trait]
@@ -582,19 +581,7 @@ impl PortalResource for ExamSchedule {
         let pages = async {
             let schedule = data_or_empty(exam_schedule::fetch(client, session).await?)?;
             let roll = data_or_empty(exam_schedule::fetch_nominal_roll(client, session).await?)?;
-            let hall_plan = match exam_schedule::fetch_hall_plan(client, session).await? {
-                FetchResult::Fresh(v) => v,
-                FetchResult::Empty => Vec::new(),
-                FetchResult::Failed { error, .. } => {
-                    log::warn!("hall plan ignored: {error}");
-                    Vec::new()
-                }
-            };
-            Ok::<_, swi_core::Error>(ExamPages {
-                schedule,
-                roll,
-                hall_plan,
-            })
+            Ok::<_, swi_core::Error>(ExamPages { schedule, roll })
         };
         Ok(match pages.await {
             Ok(p) if p.schedule.is_empty() && p.roll.is_empty() => FetchResult::Empty,
@@ -624,32 +611,21 @@ impl PortalResource for ExamSchedule {
 }
 
 fn exam_rows(pages: &ExamPages) -> Vec<ExamRow> {
-    let hall = |code: &str| {
-        pages
-            .hall_plan
-            .iter()
-            .find(|h| h.code.as_deref() == Some(code))
-    };
     let mut rows: Vec<ExamRow> = Vec::new();
     for e in &pages.schedule {
         if rows.iter().any(|r| r.course_code == e.code) {
             continue;
         }
-        let h = hall(&e.code);
         rows.push(ExamRow {
             course_code: e.code.clone(),
             course_title: e.title.clone(),
             exam_type: END_SEMESTER.to_owned(),
-            exam_date: e
-                .date
-                .as_ref()
-                .map(|d| d.value)
-                .or_else(|| h.and_then(|h| h.date.as_ref().map(|d| d.value))),
+            exam_date: e.date.as_ref().map(|d| d.value),
             start_time: e.start,
             end_time: e.end,
             session_label: None,
-            venue: h.and_then(|h| h.venue.clone()),
-            seat: h.and_then(|h| h.seat.clone()),
+            venue: None,
+            seat: None,
             status_note: e.status.clone(),
         });
     }
@@ -659,14 +635,10 @@ fn exam_rows(pages: &ExamPages) -> Vec<ExamRow> {
         if rows.iter().any(|x| x.course_code == r.code) {
             continue;
         }
-        let h = hall(&r.code);
         rows.push(ExamRow {
             course_code: r.code.clone(),
             course_title: r.title.clone(),
             exam_type: END_SEMESTER.to_owned(),
-            exam_date: h.and_then(|h| h.date.as_ref().map(|d| d.value)),
-            venue: h.and_then(|h| h.venue.clone()),
-            seat: h.and_then(|h| h.seat.clone()),
             ..ExamRow::default()
         });
     }
@@ -807,7 +779,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn exam_rows_merge_schedule_roll_and_hall_plan() {
+    fn exam_rows_merge_schedule_and_roll() {
         let date = NaiveDate::from_ymd_opt(2030, 11, 13).unwrap();
         let pages = ExamPages {
             schedule: vec![ScheduledExam {
@@ -836,19 +808,13 @@ pub(crate) mod tests {
                     title: None,
                 },
             ],
-            hall_plan: vec![HallPlanEntry {
-                code: Some("ABC101".into()),
-                date: None,
-                venue: Some("HALL 1".into()),
-                seat: Some("42".into()),
-                fields: BTreeMap::new(),
-            }],
         };
         let rows = exam_rows(&pages);
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].exam_date, Some(date));
-        assert_eq!(rows[0].venue.as_deref(), Some("HALL 1"));
-        assert_eq!(rows[0].seat.as_deref(), Some("42"));
+        assert_eq!(rows[0].status_note.as_deref(), Some("Present"));
+        assert_eq!(rows[0].venue, None, "schedule page has no venue");
+        assert_eq!(rows[0].seat, None);
         assert_eq!(rows[1].course_code, "LAB201");
         assert_eq!(rows[1].exam_date, None, "roll-only subject is TBA");
         let (store, id) = store_with_student(Some(5));

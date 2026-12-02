@@ -171,7 +171,7 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 8 | Attendance | done (offline-verified on student + parent captures) | | `modules::attendance` (resource 7): course-wise + cumulative monthly; no overall row exists. Synced to `attendance_summary` + `attendance_monthly`. See 2026-12-01 attendance/hostel log |
 | 9 | Hour Wise Attendance | done (offline-verified on student + parent captures) | | `modules::hour_wise` (`academy/studentHourWiseAttendance.jsp`, both portals; the earlier 404 was a wrong path): date × period grid, raw status per hour, summary from hidden inputs. Primary source of `attendance_logs` (every hour, raw status), resource 25 adds course codes / is the fallback. See 2026-12-02 hour-wise log |
 | 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Merged into `attendance_logs` (course codes; fallback when the hour-wise grid fails) |
-| 11 | Exam Schedule | done (offline-verified; hall plan only in its empty state) | | `modules::exam_schedule`: resources 23 (schedule), 29 (nominal roll), 27 (hall plan) → `exam_schedules` |
+| 11 | Exam Schedule | done (offline-verified on student + parent captures) | | `modules::exam_schedule`: resources 23 (schedule), 29 (nominal roll) → `exam_schedules` (hall plan 27 removed by owner decision; venue/seat stay empty) |
 | 12 | Credits / Marks | done (offline-verified on student + parent captures) | | `modules::grades` (resource 28): grades, SGPA table, CGPA row → `grades` + `semester_results` |
 | 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) + `modules::fee_receipts` (resource 39, student only: real receipt numbers) → `payment_receipts`. See 2026-12-02 logs |
 | 14 | Fee Due | done (offline-verified on all four tabs; SRC / Chennai only in their empty state) | | `modules::fee_due` (`Feedue.jsp?arg=N`, student; index parser-only), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`, synced as two independent resources `FeeDuesSastra` (arg 1) / `FeeDuesHostel` (arg 2), each writing only its own `source`. SRC / Chennai Campus (args 4, 7) are other campuses: parser-only, not synced (owner decision). See the 2026-12-02 owner-decisions log |
@@ -317,7 +317,7 @@ HTML only.
   allocation but does not set `day_scholar` (no page says so; the empty state is the generic one).
 - **15 Mentor Meeting Details** (`modules::mentor_meetings`, `PageId::MentorMeetings`): `Meeting
   Type | Meeting Date | Remarks | Organized By | Action` (`Action` is status text). Parser only;
-  no storage table, not synced.
+  no storage table, not synced. *Removed by owner decision (2026-12-02).*
 - **24** = Feedback (parent sidebar), **26** = Activities: both `No Record(s) Found` on both
   portals, so their columns are unknown; not implemented. **20** = Fee Due on the parent portal
   (`FEE DUE`: `Sem. | Institution | Particulars | Due Amount | Due Date` + `Total :` row); empty
@@ -446,7 +446,7 @@ for every page below on both capture sets, except the hall plan (`Empty`, correc
 - Resource 27 Hall Plan: empty state is a single header row `Hall Plan not yet scheduled` → `Empty`.
   The published layout was never captured: the parser takes the first table whose header row has a
   code column and a hall/venue/room/seat column and keeps every column; the facade ignores a hall-plan
-  failure (logged) so it can never block the schedule.
+  failure (logged) so it can never block the schedule. *Removed by owner decision (2026-12-02).*
 - Every resource page ends in a leaked, unterminated JSP comment (`<!-- else if (intResourceId ==
   20) ...`); text checks must not look inside comments (empty state uses
   `empty_state::is_no_records`).
@@ -566,7 +566,8 @@ resources beyond 30. All plain GETs; only counts and structure are recorded here
   table with a lone `colspan=4` cell `No records found.` — a new wording. `empty_state` now accepts
   it, and a title row above the empty cell. The student pages are larger only
   because of the shared dispatcher scripts. Populated columns unknown → `modules::hostel_absence`
-  returns a `GenericTable` (header + rows as printed).
+  returns a `GenericTable` (header + rows as printed). *Removed by owner decision (2026-12-02);
+  covered by the hostel attendance log.*
 - Resource 39 (fee receipts, student only; parent: `Dear , Please contact admin office!`): table
   `FEE Receipts`, `Receipt No. | Receipt Date | Particulars | Receipt Amount`, one row per receipt,
   then `Total :`. Each number cell has `onclick="funPrintReeipt('<no>','<kind>')"` (kind 1 → online
@@ -649,7 +650,10 @@ before a request (tests in `transport.rs` and `client.rs`).
 
 **Dropped / out of scope.** Resource 71 "Amount Issued" was removed (module, `PageId`, `fetch`
 entry, capture id). Resources 24 (Feedback) and 26 (Activities) stay unimplemented: out of scope
-by owner decision.
+by owner decision. Resource 15 (Mentor Meeting Details), resources 32 / 33 (hostel absent
+abstract / details; covered by the hostel attendance log) and resource 27 (Hall Plan) were removed
+the same way (modules, `PageId`s, `fetch` entries, capture ids 32 / 33; `generic_table` with them);
+`ExamSchedule` is resources 23 + 29 only, venue/seat stay `None`.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

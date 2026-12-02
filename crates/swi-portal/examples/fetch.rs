@@ -36,17 +36,14 @@ use swi_portal::modules::{
 };
 use swi_portal::{
     engine,
-    modules::{
-        absent_hours, attendance, capture_file_name, hostel, hostel_attendance, mentor_meetings,
-        Page,
-    },
+    modules::{absent_hours, attendance, capture_file_name, hostel, hostel_attendance, Page},
     ClientConfig, FetchResult, PageId, PortalClient,
 };
 // fees (phases 13, 14)
 use swi_portal::modules as fees;
 // academics extras
 use swi_portal::modules as extras;
-// hour-wise attendance, hostel attendance / absences, fee receipts
+// hour-wise attendance, hostel attendance, fee receipts
 use swi_portal::modules as extra;
 
 type Parser = fn(&str) -> FetchResult<Value>;
@@ -57,10 +54,6 @@ const PARSERS: &[(PageId, Parser)] = &[
     (PageId::Attendance, erased::<attendance::Attendance>),
     (PageId::AbsentHours, erased::<absent_hours::AbsentHours>),
     (PageId::Hostel, erased::<hostel::Hostel>),
-    (
-        PageId::MentorMeetings,
-        erased::<mentor_meetings::MentorMeetings>,
-    ),
     // ── end attendance + hostel ──
     // ── fees (phases 13, 14) ──
     (PageId::FeeDueIndex, erased::<fees::fee_due::FeeDueIndex>),
@@ -80,7 +73,7 @@ const PARSERS: &[(PageId, Parser)] = &[
         erased::<fees::fee_due_resource::FeeDueResource>,
     ),
     // ── end fees ──
-    // ── hour-wise attendance, hostel attendance / absences, fee receipts ──
+    // ── hour-wise attendance, hostel attendance, fee receipts ──
     (
         PageId::HourWiseAttendance,
         erased::<extra::hour_wise::HourWiseAttendance>,
@@ -88,14 +81,6 @@ const PARSERS: &[(PageId, Parser)] = &[
     (
         PageId::HostelAttendance,
         erased::<extra::hostel_attendance::HostelAttendance>,
-    ),
-    (
-        PageId::HostelAbsentAbstract,
-        erased::<extra::hostel_absence::HostelAbsentAbstract>,
-    ),
-    (
-        PageId::HostelAbsentDetails,
-        erased::<extra::hostel_absence::HostelAbsentDetails>,
     ),
     (
         PageId::FeeReceipts,
@@ -114,7 +99,6 @@ const PARSERS: &[(PageId, Parser)] = &[
     (PageId::Grades, erased::<grades::GradesPage>),
     (PageId::ExamSchedule, erased::<exam_schedule::ExamSchedule>),
     (PageId::NominalRoll, erased::<exam_schedule::NominalRoll>),
-    (PageId::HallPlan, erased::<exam_schedule::HallPlan>),
     // ── academics extras ──
     (
         PageId::CurrentCourses,

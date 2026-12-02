@@ -1,5 +1,4 @@
-//! End-semester exams: the schedule (resource 23), the nominal roll (resource 29) and the hall
-//! plan (resource 27).
+//! End-semester exams: the schedule (resource 23) and the nominal roll (resource 29).
 //!
 //! * [`ExamSchedule`] (23): title row `EXAMINATION SCHEDULE`, headers
 //!   `Exam Date | Exam Time | Subject Code | Description | Status` (`05-11-2030`,
@@ -8,10 +7,6 @@
 //!   regex finds no table; the HTML parser closes it.
 //! * [`NominalRoll`] (29): title row `NOMINAL ROLL - SUBJECTS APPEARING FOR END SEMESTER
 //!   EXAMINATIONS`, headers `Sl.No. | Exam Month / Year | Sub.Code | Sub. Description`.
-//! * [`HallPlan`] (27): before seating is published the page is a single row `Hall Plan not yet
-//!   scheduled` ([`FetchResult::Empty`]). The published layout has not been captured yet, so the
-//!   parser is generic: the first table whose header row has a code column and a hall / venue /
-//!   room / seat column; every column is kept by header name.
 
 use crate::{
     engine,
@@ -23,7 +18,6 @@ use crate::{
     parse, PortalClient,
 };
 use chrono::{NaiveDate, NaiveTime};
-use std::collections::BTreeMap;
 use swi_core::{FetchResult, Raw, Result, Session};
 
 // ── schedule (resource 23) ──────────────────────────────────────────────────
@@ -174,94 +168,6 @@ fn parse_roll(html: &str) -> Result<FetchResult<Vec<NominalRollEntry>>> {
     Ok(engine::rows_or_empty(rows))
 }
 
-// ── hall plan (resource 27) ─────────────────────────────────────────────────
-
-/// One hall-plan row. Known columns are pulled out; all columns stay in `fields`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct HallPlanEntry {
-    /// Exact course code, when a code column exists.
-    pub code: Option<String>,
-    /// Exam date, when a date column exists.
-    pub date: Option<Raw<NaiveDate>>,
-    /// Hall / venue / room.
-    pub venue: Option<String>,
-    /// Seat number.
-    pub seat: Option<String>,
-    /// Every column by its header text.
-    pub fields: BTreeMap<String, String>,
-}
-
-/// Text shown while seating is not published.
-const HALL_PLAN_EMPTY: &str = "Hall Plan not yet scheduled";
-
-/// Resource 27. See the [module docs](self).
-pub struct HallPlan;
-
-impl Page for HallPlan {
-    const ID: PageId = PageId::HallPlan;
-    type Output = Vec<HallPlanEntry>;
-
-    fn parse(html: &str) -> FetchResult<Vec<HallPlanEntry>> {
-        engine::from_result(parse_hall_plan(html))
-    }
-}
-
-fn parse_hall_plan(html: &str) -> Result<FetchResult<Vec<HallPlanEntry>>> {
-    let page = HallPlan::ID.name();
-    let doc = parse::document(html);
-    if html
-        .to_lowercase()
-        .contains(&HALL_PLAN_EMPTY.to_lowercase())
-        || empty_state::is_no_records(&doc)
-    {
-        return Ok(FetchResult::Empty);
-    }
-    let has = |row: &[String], words: &[&str]| {
-        row.iter().any(|c| {
-            let c = c.to_ascii_lowercase();
-            words.iter().any(|w| c.contains(w))
-        })
-    };
-    let found = parse::select_all(&doc, "table")
-        .into_iter()
-        .find_map(|table| {
-            let rows = parse::table_rows(table);
-            let at = rows
-                .iter()
-                .position(|r| has(r, &["code"]) && has(r, &["hall", "venue", "room", "seat"]))?;
-            Some((rows[at].clone(), rows[at + 1..].to_vec()))
-        });
-    let Some((header, body)) = found else {
-        return Err(engine::layout_changed(page, "hall plan table"));
-    };
-    let find = |words: &[&str]| {
-        header.iter().position(|h| {
-            let h = h.to_ascii_lowercase();
-            words.iter().any(|w| h.contains(w))
-        })
-    };
-    let (code_i, date_i, venue_i, seat_i) = (
-        find(&["code"]),
-        find(&["date"]),
-        find(&["hall", "venue", "room"]),
-        find(&["seat"]),
-    );
-    let rows = body
-        .iter()
-        .filter(|row| row.len() == header.len())
-        .map(|row| HallPlanEntry {
-            code: code_i
-                .map(|i| parse::course_code(cell(row, i)))
-                .filter(|c| !c.is_empty()),
-            date: date_i.and_then(|i| tables::raw_date(cell(row, i))),
-            venue: tables::opt_cell(row, venue_i),
-            seat: tables::opt_cell(row, seat_i),
-            fields: header.iter().cloned().zip(row.iter().cloned()).collect(),
-        })
-        .collect();
-    Ok(engine::rows_or_empty(rows))
-}
-
 /// Pure parser of the schedule (offline / tests).
 pub fn parse(html: &str) -> FetchResult<Vec<ScheduledExam>> {
     ExamSchedule::parse(html)
@@ -281,14 +187,6 @@ pub async fn fetch_nominal_roll(
     session: &Session,
 ) -> Result<FetchResult<Vec<NominalRollEntry>>> {
     client.fetch::<NominalRoll>(session).await
-}
-
-/// Fetch and parse the hall plan through the engine.
-pub async fn fetch_hall_plan(
-    client: &PortalClient,
-    session: &Session,
-) -> Result<FetchResult<Vec<HallPlanEntry>>> {
-    client.fetch::<HallPlan>(session).await
 }
 
 #[cfg(test)]
@@ -348,35 +246,5 @@ mod tests {
         assert_eq!(rows[0].exam_session, "NOV 2030");
         assert_eq!(rows[0].code, "ABC101");
         assert_eq!(rows[0].title.as_deref(), Some("SAMPLE ONE"));
-    }
-
-    #[test]
-    fn hall_plan_not_scheduled_is_empty() {
-        let html = r#"<table><TR class="ui-widget-header"><TD colspan='5' align="center">Hall Plan not yet scheduled</TD></TR></TABLE>"#;
-        assert_eq!(HallPlan::parse(html), FetchResult::Empty);
-    }
-
-    #[test]
-    fn parses_a_generic_hall_plan() {
-        let html = r"<table><tr><td>Exam Date</td><td>Sub Code</td><td>Hall</td><td>Seat No</td></tr>
-          <tr><td>13-11-2030</td><td>ABC101</td><td>HALL 1</td><td>42</td></tr></table>";
-        let FetchResult::Fresh(rows) = HallPlan::parse(html) else {
-            panic!("expected rows")
-        };
-        assert_eq!(rows[0].code.as_deref(), Some("ABC101"));
-        assert_eq!(rows[0].venue.as_deref(), Some("HALL 1"));
-        assert_eq!(rows[0].seat.as_deref(), Some("42"));
-        assert_eq!(rows[0].fields.len(), 4);
-    }
-
-    #[test]
-    fn unknown_hall_plan_is_layout_changed() {
-        assert!(matches!(
-            HallPlan::parse("<p>something</p>"),
-            FetchResult::Failed {
-                error: Error::LayoutChanged { .. },
-                ..
-            }
-        ));
     }
 }
