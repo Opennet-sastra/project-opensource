@@ -164,6 +164,14 @@ pub const RESOURCE_PATH: &str = "resource/StudentDetailsResources.jsp";
 /// Resource ids probed by [`capture_paths`].
 pub const CAPTURE_RESOURCE_IDS: std::ops::RangeInclusive<u32> = 1..=30;
 
+/// Sidebar resource ids outside [`CAPTURE_RESOURCE_IDS`], read from both portals' sidebars:
+/// 32 absent abstract (hostel), 33 absent details (hostel), 37 hall ticket, 39 fee receipts,
+/// 40 current-semester courses, 41/43 mentor (parent/student), 42/59 index card (parent/student),
+/// 57 end-semester assessment, 61 arrear details, 71 amount issued.
+/// Action pages (35 exam-centre choice, 64 event registration, 72 payment acknowledgement) are
+/// denylisted instead.
+pub const CAPTURE_EXTRA_RESOURCE_IDS: &[u32] = &[32, 33, 37, 39, 40, 41, 42, 43, 57, 59, 61, 71];
+
 /// Path of resource `id` on the dispatcher page.
 pub fn resource_path(id: u32) -> String {
     format!("{RESOURCE_PATH}?resourceid={id}")
@@ -220,10 +228,12 @@ impl PageId {
             Self::FeeDueChennai => "accounts/Feedue.jsp?arg=7",
             Self::FeeCollections => "resource/StudentDetailsResources.jsp?resourceid=12",
             Self::FeeDueResource => "resource/StudentDetailsResources.jsp?resourceid=20",
-            Self::HourWiseAttendance => "studentHourWiseAttendance.jsp",
-            Self::CourseLog => "StudentCourseLogDetails.jsp",
+            // Real paths from the sidebar scripts (`getHourwiseAttendance`, `getCourseLogDetails`,
+            // `funHostelAttendance` in usermanager/home.jsp); the un-prefixed guesses were 404s.
+            Self::HourWiseAttendance => "academy/studentHourWiseAttendance.jsp",
+            Self::CourseLog => "academy/StudentCourseLogDetails.jsp",
             Self::InternalMarkDetails => "studentInternalMarkDetails.jsp",
-            Self::HostelAttendance => "HostelAttendance.jsp",
+            Self::HostelAttendance => "academy/HostelAttendance.jsp",
             Self::CourseRegistration => "StudentCourseRegistrationIndex.jsp",
             // attendance + hostel additions
             Self::MentorMeetings => "resource/StudentDetailsResources.jsp?resourceid=15",
@@ -296,6 +306,7 @@ pub fn capture_paths() -> Vec<String> {
     let mut base: Vec<String> = PageId::ALL.iter().map(|p| p.path().to_owned()).collect();
     base.extend(
         CAPTURE_RESOURCE_IDS
+            .chain(CAPTURE_EXTRA_RESOURCE_IDS.iter().copied())
             .filter(|id| !crate::http::FORBIDDEN_RESOURCE_IDS.contains(id))
             .map(resource_path),
     );
@@ -351,7 +362,7 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), PageId::ALL.len());
         assert_eq!(
-            PageId::from_path("usermanager/studentHourWiseAttendance.jsp"),
+            PageId::from_path("usermanager/academy/studentHourWiseAttendance.jsp"),
             Some(PageId::HourWiseAttendance)
         );
     }

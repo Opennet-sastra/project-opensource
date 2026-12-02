@@ -60,7 +60,9 @@ pub const FORBIDDEN_PATH_FRAGMENTS: &[&str] = &[
 /// * `8`: counseling request form (student portal).
 /// * `13`: the counseling request **save** handler: a bare GET answers "Counseling Request Not
 ///   Saved" on the parent portal (with parameters it would submit a request).
-pub const FORBIDDEN_RESOURCE_IDS: &[u32] = &[8, 13];
+/// * `35`: choice of examination centre (a selection form), `64`: event registration,
+///   `72`: online payment acknowledgement: all actions, not read pages.
+pub const FORBIDDEN_RESOURCE_IDS: &[u32] = &[8, 13, 35, 64, 72];
 
 /// True when `url_or_path` names a page the crate must never request.
 pub fn is_forbidden_path(url_or_path: &str) -> bool {
