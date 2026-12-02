@@ -1,0 +1,37 @@
+[package]
+name = "sastrakit"
+description = "The one crate an app needs: SASTRA portal login, offline-first sync into SQLite, change events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "sastrakit"
+
+[lints]
+workspace = true
+
+[dependencies]
+swi-core = { path = "../swi-core" }
+swi-portal = { path = "../swi-portal" }
+sastrakit-storage = { path = "../storage" }
+sastrakit-scraper = { path = "../scraper" }
+domain = { workspace = true }
+async-trait = "0.1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+log = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["sync", "macros"] }
+
+[dev-dependencies]
+captcha = { workspace = true }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time", "sync"] }
+
+[[example]]
+name = "sync"

@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI running fmt, clippy (`-D warnings`) and tests.
 
 ### Changed
+- Project renamed from opennet to **sastrakit**. Apps depend on the `sastrakit`
+  crate; the internal crates are published as `sastrakit-*`.
 - `SyncService` methods return `DomainError` instead of `String`.
 - Library crates log through the `log` facade instead of printing.
 

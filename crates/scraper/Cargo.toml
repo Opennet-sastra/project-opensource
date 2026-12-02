@@ -1,17 +1,27 @@
 [package]
-name = "scraper"
+name = "sastrakit-scraper"
+description = "HTTP clients and HTML parsers for the SASTRA student portal and public website. Part of sastrakit."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
 domain = { workspace = true }
-reqwest = { workspace = true }
+# `native-tls-vendored`: www.sastra.edu only offers TLS 1.2 suites that rustls
+# does not implement (RSA key exchange / ECDHE+CBC). The public-site client uses
+# native-tls (OpenSSL built from source on Linux/Android, SChannel on Windows,
+# Security.framework on Apple). The portal (`swi-portal`) stays on rustls and
+# must select it explicitly with `.use_rustls_tls()`. See
+# docs/tasks/01-public-site-tls.md.
+reqwest = { workspace = true, features = ["native-tls-vendored"] }
 regex = { workspace = true }
-base64 = { workspace = true }
 log = { workspace = true }
 html_scraper = { workspace = true }
 tokio = { version = ">=1.45", features = ["rt", "macros"] }

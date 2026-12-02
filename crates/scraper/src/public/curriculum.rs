@@ -1,311 +1,147 @@
-//! Scrapes the full curriculum & syllabus tree from SASTRA.
+//! Curriculum & syllabus links.
 //!
-//! **Layer 1** — `https://www.sastra.edu/academics/curriculum-and-syllabus.html`
-//!   Finds school/program accordion links → `https://apps.sastra.edu/prog/<school>/<prog>/<batch>/`
+//! Target: `https://www.sastra.edu/academics/curriculum-and-syllabus.html`.
+//! The page has one `.program-grid-container[data-campus]` per campus. Inside,
+//! `p.program-description` headings ("B.Tech., Programmes") are followed by
+//! `article.program-card`s holding the programme title (`h3.program-title`)
+//! and one `a.batch-btn` per regulation batch.
 //!
-//! **Layer 2** — Each program index page on `apps.sastra.edu`
-//!   Finds semester tabs and course rows with their PDF links.
-//!
-//! **Layer 3** — PDF URLs are stored as-is; the app renders them in a `WebView`.
+//! Each batch link opens a Flip-PDF flipbook of the consolidated course
+//! directory on `apps.sastra.edu`. Flipbooks are page images driven by
+//! JavaScript, so course lists cannot be scraped from them; this module
+//! returns the programme → batch → flipbook index only.
 
-use html_scraper::{Html, Selector};
+use std::sync::LazyLock;
+
+use html_scraper::Html;
+use regex::Regex;
 use reqwest::Client;
 
-use domain::{CourseLink, CurriculumProgram, DomainError, SemesterCourses};
+use domain::{CurriculumProgram, DomainError};
 
-use super::{banner::fetch_page, APPS_BASE, SASTRA_BASE};
+use super::{absolute_url, dates, element_text, fetch_page, sel};
 
-const CURRICULUM_PAGE: &str = "https://www.sastra.edu/academics/curriculum-and-syllabus.html";
+pub const CURRICULUM_PAGE: &str = "https://www.sastra.edu/academics/curriculum-and-syllabus.html";
 
-/// Top-level entry point: scrape the full curriculum tree.
-///
-/// Program pages are fetched concurrently (up to all at once) for speed.
-pub async fn scrape_full_curriculum(
-    client: &Client,
-) -> Result<Vec<CurriculumProgram>, DomainError> {
-    let stubs = scrape_curriculum_index(client).await?;
-    if stubs.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // Fetch each program page concurrently.
-    let futures: Vec<_> = stubs
-        .iter()
-        .map(|(school, program, batch, url)| {
-            let school = school.clone();
-            let program = program.clone();
-            let batch = batch.clone();
-            let url = url.clone();
-            async move {
-                let semesters = scrape_program_semesters(client, &url)
-                    .await
-                    .unwrap_or_default();
-                CurriculumProgram {
-                    school,
-                    program,
-                    batch,
-                    index_url: url,
-                    semesters,
-                }
-            }
-        })
-        .collect();
-
-    // Run all futures concurrently and collect results.
-    let results = join_all(futures).await;
-    Ok(results)
-}
-
-/// Layer 1: parse the curriculum index page and extract
-/// `(school, program, batch, program_url)` tuples.
-pub async fn scrape_curriculum_index(
-    client: &Client,
-) -> Result<Vec<(String, String, String, String)>, DomainError> {
+/// Fetch and parse the curriculum page.
+pub async fn fetch_curriculum(client: &Client) -> Result<Vec<CurriculumProgram>, DomainError> {
     let html = fetch_page(client, CURRICULUM_PAGE).await?;
-    let document = Html::parse_document(&html);
-
-    let mut results = Vec::new();
-
-    // The curriculum page typically uses an accordion / table with links like:
-    //   href="https://apps.sastra.edu/prog/SoC/BCSE/202122/"
-    // We match any <a> whose href contains "apps.sastra.edu/prog/"
-    let link_sel = Selector::parse("a[href]")
-        .map_err(|e| DomainError::Parse(format!("selector error: {e:?}")))?;
-
-    for el in document.select(&link_sel) {
-        let Some(href) = el.value().attr("href") else {
-            continue;
-        };
-
-        if !href.contains("apps.sastra.edu/prog/") && !href.contains("/prog/") {
-            continue;
-        }
-
-        // Normalise to absolute URL.
-        let full_url = if href.starts_with("http") {
-            href.to_string()
-        } else {
-            format!("{SASTRA_BASE}{href}")
-        };
-
-        // Parse components from URL path: /prog/<school>/<program>/<batch>/
-        if let Some(parsed) = parse_prog_url(&full_url) {
-            results.push(parsed);
-        }
-    }
-
-    // If the structured selectors found nothing, try a broader approach.
-    if results.is_empty() {
-        results = regex_fallback_index(&html);
-    }
-
-    // Deduplicate by URL.
-    results.sort_by(|a, b| a.3.cmp(&b.3));
-    results.dedup_by(|a, b| a.3 == b.3);
-
-    Ok(results)
+    parse_curriculum(&html)
 }
 
-/// Layer 2: given a program index URL, extract all semester → course → PDF rows.
-pub async fn scrape_program_semesters(
-    client: &Client,
-    url: &str,
-) -> Result<Vec<SemesterCourses>, DomainError> {
-    let html = fetch_page(client, url).await?;
-    let document = Html::parse_document(&html);
+/// Parse the curriculum page into one [`CurriculumProgram`] per batch link.
+///
+/// Cards without a link (e.g. Chennai campus programmes) are skipped.
+pub fn parse_curriculum(html: &str) -> Result<Vec<CurriculumProgram>, DomainError> {
+    let document = Html::parse_document(html);
+    let containers: Vec<_> = document.select(&sel(".program-grid-container")).collect();
+    if containers.is_empty() {
+        return Err(DomainError::Parse(
+            "curriculum: `.program-grid-container` not found (layout changed?)".into(),
+        ));
+    }
 
-    // Try to find semester headings (h3, h4, or tab labels) paired with
-    // course tables below them.
-    let mut semesters: Vec<SemesterCourses> = Vec::new();
+    let walk_sel = sel("p.program-description, article.program-card");
+    let title_sel = sel(".program-title");
+    let batch_sel = sel("a.batch-btn[href]");
 
-    // Strategy A: look for explicit semester headings then collect rows below.
-    let heading_sel = Selector::parse("h3, h4, .semester-heading, .tab-title").ok();
-    let table_sel = Selector::parse("table tr").ok();
-    let link_sel = Selector::parse("a[href$='.pdf'], a[href*='/pdf/'], a[href*='syllabus']").ok();
+    let mut programs: Vec<CurriculumProgram> = Vec::new();
+    for container in containers {
+        let campus = container
+            .value()
+            .attr("data-campus")
+            .map_or_else(String::new, title_case);
+        let mut category = String::new();
 
-    // If the page has a simple table of all courses with a "Semester" column, parse that.
-    if let Some(ref tr_sel) = table_sel {
-        let rows: Vec<_> = document.select(tr_sel).collect();
-        if !rows.is_empty() {
-            let mut sem_map: std::collections::BTreeMap<u8, Vec<CourseLink>> =
-                std::collections::BTreeMap::new();
-
-            for row in &rows {
-                let cells: Vec<String> = row
-                    .select(&Selector::parse("td, th").unwrap())
-                    .map(|td| td.text().collect::<String>().trim().to_string())
-                    .collect();
-
-                // Look for a semester number in the cells.
-                let sem_num = cells.iter().find_map(|c| {
-                    // e.g. "Semester 1", "Sem 2", or just "1"–"8"
-                    let n = c.trim_start_matches(|ch: char| !ch.is_ascii_digit());
-                    let n: u8 = n
-                        .chars()
-                        .take_while(char::is_ascii_digit)
-                        .collect::<String>()
-                        .parse()
-                        .ok()?;
-                    if (1..=8).contains(&n) {
-                        Some(n)
-                    } else {
-                        None
-                    }
-                });
-
-                // Find a PDF link in this row.
-                let pdf_link = if let Some(ref ls) = link_sel {
-                    row.select(ls)
-                        .next()
-                        .and_then(|a| a.value().attr("href"))
-                        .map(|h| resolve_pdf_url(h, url))
-                } else {
-                    None
+        for el in container.select(&walk_sel) {
+            if el.value().name() == "p" {
+                category = element_text(&el);
+                continue;
+            }
+            let title = el
+                .select(&title_sel)
+                .next()
+                .map_or_else(String::new, |t| element_text(&t));
+            if title.is_empty() {
+                continue;
+            }
+            for link in el.select(&batch_sel) {
+                let Some(index_url) = link
+                    .value()
+                    .attr("href")
+                    .and_then(|h| absolute_url(CURRICULUM_PAGE, h))
+                    .map(normalise_index_url)
+                else {
+                    continue;
                 };
-
-                if let (Some(sem), Some(pdf)) = (sem_num, pdf_link) {
-                    // Try to pick code (usually first cell) and name (second cell).
-                    let code = cells.first().cloned().unwrap_or_default();
-                    let name = cells.get(1).cloned().unwrap_or_default();
-                    if !code.is_empty() && !pdf.is_empty() {
-                        sem_map.entry(sem).or_default().push(CourseLink {
-                            code,
-                            name,
-                            pdf_url: pdf,
-                        });
-                    }
+                if programs
+                    .iter()
+                    .any(|p| p.index_url == index_url && p.campus == campus)
+                {
+                    continue;
                 }
-            }
-
-            for (sem, courses) in sem_map {
-                semesters.push(SemesterCourses {
-                    semester: sem,
-                    courses,
+                let label = element_text(&link);
+                let batch = batch_from_label(&label).or_else(|| batch_from_url(&index_url));
+                programs.push(CurriculumProgram {
+                    campus: campus.clone(),
+                    category: category.clone(),
+                    title: title.clone(),
+                    school_code: school_code_from_url(&index_url),
+                    batch,
+                    index_url,
                 });
             }
         }
     }
-
-    // Strategy B: if no structured table, collect all PDF links with their
-    // surrounding heading context.
-    if semesters.is_empty() {
-        if let Some(ref ls) = link_sel {
-            let mut current_sem: u8 = 0;
-            let mut current_courses: Vec<CourseLink> = Vec::new();
-
-            // Walk all elements, tracking heading changes.
-            if let Some(ref hs) = heading_sel {
-                for heading in document.select(hs) {
-                    let text = heading.text().collect::<String>();
-                    if let Some(n) = extract_sem_number(&text) {
-                        // Flush previous semester.
-                        if current_sem > 0 && !current_courses.is_empty() {
-                            semesters.push(SemesterCourses {
-                                semester: current_sem,
-                                courses: std::mem::take(&mut current_courses),
-                            });
-                        }
-                        current_sem = n;
-                    }
-                }
-            }
-
-            // Collect all PDF links as a flat list under detected semesters.
-            for a in document.select(ls) {
-                let href = a.value().attr("href").unwrap_or("").to_string();
-                let name = a.text().collect::<String>().trim().to_string();
-                let pdf_url = resolve_pdf_url(&href, url);
-                if !pdf_url.is_empty() {
-                    current_courses.push(CourseLink {
-                        code: String::new(),
-                        name,
-                        pdf_url,
-                    });
-                }
-            }
-
-            if !current_courses.is_empty() {
-                semesters.push(SemesterCourses {
-                    semester: current_sem.max(1),
-                    courses: current_courses,
-                });
-            }
-        }
-    }
-
-    Ok(semesters)
+    Ok(programs)
 }
 
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-/// Parse `/prog/<school>/<program>/<batch>/` from a URL.
-pub(crate) fn parse_prog_url(url: &str) -> Option<(String, String, String, String)> {
-    // Strip query and fragment.
-    let path = url.split('?').next()?.split('#').next()?;
-    let prog_idx = path.find("/prog/")?;
-    let after = &path[prog_idx + 6..]; // skip "/prog/"
-    let parts: Vec<&str> = after.trim_end_matches('/').split('/').collect();
-    if parts.len() < 3 {
-        return None;
-    }
-    let school = parts[0].to_string();
-    let program = parts[1].to_string();
-    let batch = parts[2].to_string();
-    // Reconstruct the canonical URL (always use apps.sastra.edu).
-    let clean_url = format!("{APPS_BASE}/prog/{school}/{program}/{batch}/");
-    Some((school, program, batch, clean_url))
-}
-
-pub(crate) fn regex_fallback_index(html: &str) -> Vec<(String, String, String, String)> {
-    let re = regex::Regex::new(r#"https?://apps\.sastra\.edu/prog/([^/]+)/([^/]+)/([^/"]+)/?"#)
-        .expect("static regex");
-    re.captures_iter(html)
-        .map(|cap| {
-            let school = cap[1].to_string();
-            let program = cap[2].to_string();
-            let batch = cap[3].to_string();
-            let url = format!("{APPS_BASE}/prog/{school}/{program}/{batch}/");
-            (school, program, batch, url)
-        })
-        .collect()
-}
-
-fn extract_sem_number(text: &str) -> Option<u8> {
-    let re = regex::Regex::new(r"(?i)sem(?:ester)?\s*(\d)").expect("static regex");
-    re.captures(text)
-        .and_then(|c| c[1].parse::<u8>().ok())
-        .filter(|&n| (1..=8).contains(&n))
-}
-
-fn resolve_pdf_url(href: &str, base: &str) -> String {
-    let href = href.trim();
-    if href.starts_with("http") {
-        href.to_string()
-    } else if href.starts_with('/') {
-        // Decide which base to use depending on the href.
-        if href.starts_with("/prog/") {
-            format!("{APPS_BASE}{href}")
-        } else {
-            format!("{SASTRA_BASE}{href}")
-        }
-    } else if href.is_empty() {
-        String::new()
+/// Flipbook URLs are directories; give them a trailing slash so the same
+/// programme linked as `…/BCSE/202122` and `…/BCSE/202122/` compares equal.
+fn normalise_index_url(url: String) -> String {
+    if url.ends_with('/') || url.contains('?') {
+        url
     } else {
-        // Relative URL — resolve against the page base.
-        let base_dir = base.trim_end_matches('/');
-        format!("{base_dir}/{href}")
+        format!("{url}/")
     }
 }
 
-/// Poor-man's `join_all` without pulling in `futures` crate.
-async fn join_all<T, F>(futs: Vec<F>) -> Vec<T>
-where
-    F: std::future::Future<Output = T>,
-{
-    // Sequential fallback — cheap for typical ~20 programs.
-    let mut results = Vec::with_capacity(futs.len());
-    for f in futs {
-        results.push(f.await);
-    }
-    results
+fn path_segments(url: &str) -> Vec<&str> {
+    let path = url.split("://").nth(1).unwrap_or(url);
+    path.split('/').skip(1).filter(|s| !s.is_empty()).collect()
+}
+
+/// First path segment after the leading `prog/` (and a stray `Prog/`) that is
+/// not a batch, e.g. `SoC` in `/prog/SoC/BCSE/202122/`.
+pub(crate) fn school_code_from_url(url: &str) -> Option<String> {
+    path_segments(url)
+        .into_iter()
+        .skip_while(|s| s.eq_ignore_ascii_case("prog"))
+        .find(|s| dates::normalise_academic_year(s).is_none())
+        .map(str::to_string)
+}
+
+/// Batch from a button label such as `"2024-25"` or `"2022-27"` (five-year
+/// law programmes), kept as `YYYY-YY`.
+pub(crate) fn batch_from_label(label: &str) -> Option<String> {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(20\d{2})\s*[-–_/]\s*(\d{2})\b").expect("static regex"));
+    let caps = RE.captures(label)?;
+    Some(format!("{}-{}", &caps[1], &caps[2]))
+}
+
+/// Batch from the URL: a `2025_26` / `202122` / `2025-26` path segment, or a
+/// `…202526` suffix on the programme code (`BEEE202526`).
+pub(crate) fn batch_from_url(url: &str) -> Option<String> {
+    path_segments(url)
+        .into_iter()
+        .rev()
+        .find_map(dates::normalise_academic_year)
+}
+
+fn title_case(raw: &str) -> String {
+    let mut chars = raw.trim().chars();
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }

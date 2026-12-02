@@ -26,5 +26,5 @@ core in about 15 minutes, in any UI stack.
 ## Done when
 
 - [ ] `cargo doc --workspace --no-deps` has no warnings
-- [ ] `cargo run -p sync --example cli` works against the real portal
+- [ ] `cargo run -p sastrakit --example cli` works against the real portal
 - [ ] The README quick-start compiles (use a doctest where possible)

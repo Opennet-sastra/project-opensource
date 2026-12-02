@@ -1,4 +1,4 @@
-//! Captcha crate: local ddddocr ONNX solver using `common_old.onnx`.
+//! Captcha crate: local ddddocr ONNX solver using `sastrakit.onnx`.
 //!
 //! Preprocessing matches the original Python reference exactly:
 //!   - RGBA PNG → extract & invert alpha channel → grayscale
@@ -26,7 +26,7 @@ use std::{
 };
 
 // ── model bytes embedded at compile time ──────────────────────────────────────
-static MODEL_BYTES: &[u8] = include_bytes!("../../../models/common_old.onnx");
+static MODEL_BYTES: &[u8] = include_bytes!("../../../models/sastrakit.onnx");
 
 static SESSION: OnceLock<Result<Mutex<Session>, String>> = OnceLock::new();
 

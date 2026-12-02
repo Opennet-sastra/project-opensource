@@ -1,91 +1,58 @@
-//! Storage layer: holds portal state and session.
-//! Depends only on `domain`.
+//! SQLite storage for sastrakit.
+//!
+//! The app never writes SQL: it calls typed writes (`replace_*`, one per
+//! scraped resource), typed reads returning view structs, the user-data API
+//! (section G) and the credential API.
+//!
+//! ```
+//! use sastrakit_storage::{content_hash, InternalMarkRow, Store, StudentRecord};
+//!
+//! let store = Store::open_in_memory()?;
+//! let me = store.upsert_student(&StudentRecord {
+//!     reg_number: "123456789".into(),
+//!     name: Some("A Student".into()),
+//!     current_semester: Some(5),
+//!     ..Default::default()
+//! })?;
+//! let rows = vec![InternalMarkRow {
+//!     course_code: "CSE307R01".into(),
+//!     course_title: Some("Data Structures".into()),
+//!     component: "Mid-term 1".into(),
+//!     raw_text: "17.5".into(),
+//!     marks_obtained: Some(17.5),
+//!     max_marks: Some(20.0),
+//! }];
+//! let changes = store.replace_internal_marks(me, None, &rows, &content_hash(&rows)?)?;
+//! assert!(changes.baseline);
+//! assert_eq!(store.internal_marks(me)?.len(), 1);
+//! # Ok::<(), sastrakit_storage::Error>(())
+//! ```
+//!
+//! Schema: `migrations/0001_init.sql`; design notes: `docs/storage-schema.md`.
 
-pub use domain::*;
-use std::sync::{Arc, RwLock};
+mod academics_extra;
+mod error;
+mod read;
+mod records;
+mod resource;
+mod store;
+mod user;
+mod util;
+mod vault;
+mod views;
+mod write;
 
-#[derive(Clone, Default)]
-pub struct Storage {
-    session: Arc<RwLock<Option<Session>>>,
-    data: Arc<RwLock<PortalData>>,
-    /// Cached public website data (no auth required).
-    public_data: Arc<RwLock<PublicData>>,
-}
+pub use error::{Error, Result};
+pub use records::*;
+pub use resource::{
+    ChangeEvent, ChangeKind, ChangeSet, Freshness, Resource, SyncFailure, SyncStatus,
+};
+pub use store::{Store, SCHEMA_VERSION};
+pub use user::{AttendanceOverride, GradeScenario, NewAttendanceOverride, ScenarioItem};
+pub use util::{base_code, content_hash};
+pub use vault::{CredentialKind, Sealed, Vault, VaultError};
+pub use views::*;
+pub use zeroize::Zeroizing;
 
-impl Storage {
-    pub fn new() -> Self {
-        Self {
-            session: Arc::new(RwLock::new(None)),
-            data: Arc::new(RwLock::new(PortalData {
-                profile: None,
-                attendance: Vec::new(),
-                marks: Vec::new(),
-                grades: Vec::new(),
-                gpa: None,
-                exams: Vec::new(),
-                hostel: None,
-                absent_hours: Vec::new(),
-                course_history: Vec::new(),
-            })),
-            public_data: Arc::new(RwLock::new(PublicData::default())),
-        }
-    }
-
-    // ── Authenticated portal ──────────────────────────────────────────────────
-
-    pub fn set_session(&self, session: Session) {
-        if let Ok(mut lock) = self.session.write() {
-            *lock = Some(session);
-        }
-    }
-
-    pub fn get_session(&self) -> Option<Session> {
-        self.session.read().ok().and_then(|lock| lock.clone())
-    }
-
-    pub fn clear_session(&self) {
-        if let Ok(mut lock) = self.session.write() {
-            *lock = None;
-        }
-    }
-
-    pub fn set_portal_data(&self, data: PortalData) {
-        if let Ok(mut lock) = self.data.write() {
-            *lock = data;
-        }
-    }
-
-    pub fn get_portal_data(&self) -> PortalData {
-        self.data.read().ok().map_or_else(
-            || PortalData {
-                profile: None,
-                attendance: Vec::new(),
-                marks: Vec::new(),
-                grades: Vec::new(),
-                gpa: None,
-                exams: Vec::new(),
-                hostel: None,
-                absent_hours: Vec::new(),
-                course_history: Vec::new(),
-            },
-            |lock| lock.clone(),
-        )
-    }
-
-    // ── Public website data ───────────────────────────────────────────────────
-
-    /// Store a freshly scraped [`PublicData`] snapshot.
-    pub fn set_public_data(&self, data: PublicData) {
-        if let Ok(mut lock) = self.public_data.write() {
-            *lock = data;
-        }
-    }
-
-    /// Read the last cached [`PublicData`] snapshot (may be default/empty on first run).
-    pub fn get_public_data(&self) -> PublicData {
-        self.public_data
-            .read()
-            .ok()
-            .map_or_else(PublicData::default, |lock| lock.clone())
-    }
-}
+#[cfg(test)]
+mod tests;
