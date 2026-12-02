@@ -66,6 +66,7 @@ async fn fetch_captcha(transport: &Transport, session: &mut Session) -> Result<C
             detail: "login form not found".into(),
         });
     }
+    let mut all_empty = true;
     for n in 0..CAPTCHA_FETCH_TRIES {
         let response = transport.get(&format!("stickyImg?ms={n}"), session).await?;
         if response.body.starts_with(PNG_MAGIC) {
@@ -73,9 +74,16 @@ async fn fetch_captcha(transport: &Transport, session: &mut Session) -> Result<C
                 bytes: response.body,
             });
         }
+        all_empty &= response.body.is_empty();
         log::debug!("captcha response was not an image yet (try {})", n + 1);
     }
-    Err(Error::PortalDown { status: None })
+    // The portal is reachable (the login page loaded) but serves no image: an empty body is the
+    // usual symptom, so say that instead of claiming the portal is down.
+    if all_empty {
+        Err(Error::CaptchaUnavailable)
+    } else {
+        Err(Error::PortalDown { status: None })
+    }
 }
 
 /// Post the login form and verify the result by loading the page it redirects to.

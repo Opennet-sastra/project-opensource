@@ -14,11 +14,17 @@ name = "sastrakit"
 [lints]
 workspace = true
 
+[features]
+default = []
+# Re-export the OS-backed credential vault (`sastrakit::OsVault`).
+os-vault = ["dep:sastrakit-vault"]
+
 [dependencies]
 swi-core = { path = "../swi-core" }
 swi-portal = { path = "../swi-portal" }
 sastrakit-storage = { path = "../storage" }
 sastrakit-scraper = { path = "../scraper" }
+sastrakit-vault = { path = "../vault", optional = true }
 domain = { workspace = true }
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }

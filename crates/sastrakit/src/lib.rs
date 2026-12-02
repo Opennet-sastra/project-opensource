@@ -70,6 +70,9 @@ pub use sastrakit_storage as storage;
 pub use swi_portal as portal;
 
 pub use chrono::NaiveDate;
+
+#[cfg(feature = "os-vault")]
+pub use sastrakit_vault::{OsVault, VaultConfig};
 // Views, records, `Resource`, `ChangeSet`, `Store`, `Vault`, ... (the crate's own `Error` and
 // `Result` shadow the storage ones; use `storage::Error` / [`StorageError`] for those).
 pub use sastrakit_storage::Error as StorageError;

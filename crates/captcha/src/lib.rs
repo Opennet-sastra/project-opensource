@@ -21,6 +21,8 @@ use image::{
 use ndarray::Array4;
 use ort::{session::Session, value::Tensor};
 use std::{
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
     time::Instant,
 };
@@ -41,16 +43,103 @@ pub struct OcrDebugResult {
 
 // ── session init ─────────────────────────────────────────────────────────────
 
+/// Platform file name of the ONNX Runtime shared library.
+fn platform_lib_name() -> String {
+    format!(
+        "{}onnxruntime{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
+/// Where to look for the ONNX Runtime library when `ORT_DYLIB_PATH` is unset, in priority order:
+/// next to the executable, `<exe_dir>/lib`, `<cwd>/.ort/lib/`, then the bare platform file name
+/// (left to the OS loader, which also covers Android's native library directory).
+pub fn ort_search_paths(exe_dir: Option<&Path>, cwd: Option<&Path>) -> Vec<PathBuf> {
+    let name = platform_lib_name();
+    let mut paths = Vec::new();
+    if let Some(dir) = exe_dir {
+        paths.push(dir.join(&name));
+        paths.push(dir.join("lib").join(&name));
+    }
+    let ort_dir = Path::new(".ort").join("lib").join(&name);
+    paths.push(match cwd {
+        Some(cwd) => cwd.join(ort_dir),
+        None => ort_dir,
+    });
+    paths.push(PathBuf::from(name));
+    paths
+}
+
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_else(|| "unknown panic".to_owned())
+}
+
+/// Load the ONNX Runtime library and create the environment. `ort` panics when the library
+/// cannot be loaded, so every call into it is guarded.
+fn init_ort() -> Result<ort::environment::Environment, String> {
+    let guarded = |f: &dyn Fn() -> Result<ort::environment::Environment, String>| {
+        catch_unwind(AssertUnwindSafe(f))
+            .unwrap_or_else(|p| Err(format!("ONNX Runtime failed to load: {}", panic_text(&*p))))
+    };
+    if std::env::var_os("ORT_DYLIB_PATH").is_some_and(|v| !v.is_empty()) {
+        return guarded(&|| ort::init().build().map_err(|e| format!("ort env: {e}")));
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf));
+    let cwd = std::env::current_dir().ok();
+    let candidates = ort_search_paths(exe_dir.as_deref(), cwd.as_deref());
+    let mut errors = Vec::new();
+    for path in &candidates {
+        // Only the bare name is left to the OS loader; explicit paths must exist.
+        if path.parent().is_some_and(|d| !d.as_os_str().is_empty()) && !path.is_file() {
+            continue;
+        }
+        let tried = guarded(&|| {
+            ort::init_from(path)
+                .map_err(|e| e.to_string())?
+                .build()
+                .map_err(|e| format!("ort env: {e}"))
+        });
+        match tried {
+            Ok(env) => {
+                log::debug!("loaded ONNX Runtime from {}", path.display());
+                return Ok(env);
+            }
+            Err(e) => errors.push(format!("{}: {e}", path.display())),
+        }
+    }
+    let searched: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+    Err(format!(
+        "ONNX Runtime library not found; set ORT_DYLIB_PATH or place {} in one of [{}]{}",
+        platform_lib_name(),
+        searched.join(", "),
+        if errors.is_empty() {
+            String::new()
+        } else {
+            format!(" (load errors: {})", errors.join("; "))
+        }
+    ))
+}
+
 fn get_session() -> Result<&'static Mutex<Session>, String> {
     SESSION
         .get_or_init(|| {
             let start = Instant::now();
             log::debug!("Initializing ddddocr session …");
-            let env = ort::init().build().map_err(|e| format!("ort env: {e}"))?;
-            let sess = Session::builder(&env)
-                .map_err(|e| format!("ort builder: {e}"))?
-                .commit_from_memory(MODEL_BYTES)
-                .map_err(|e| format!("ort load model: {e}"))?;
+            let env = init_ort()?;
+            let sess = catch_unwind(AssertUnwindSafe(|| {
+                Session::builder(&env)
+                    .map_err(|e| format!("ort builder: {e}"))?
+                    .commit_from_memory(MODEL_BYTES)
+                    .map_err(|e| format!("ort load model: {e}"))
+            }))
+            .unwrap_or_else(|p| Err(format!("ort panicked: {}", panic_text(&*p))))?;
             log::debug!("Session ready in {:?}", start.elapsed());
             Ok(Mutex::new(sess))
         })
@@ -295,5 +384,30 @@ fn charset_preserves_alphanumeric_model_indices() {
     assert!(
         charset.values().all(char::is_ascii_alphanumeric),
         "charset should contain only ASCII letters and digits"
+    );
+}
+
+#[test]
+fn ort_search_order_is_exe_then_exe_lib_then_cwd_then_bare_name() {
+    let name = platform_lib_name();
+    let paths = ort_search_paths(Some(Path::new("/app/bin")), Some(Path::new("/work")));
+    assert_eq!(
+        paths,
+        vec![
+            PathBuf::from("/app/bin").join(&name),
+            PathBuf::from("/app/bin/lib").join(&name),
+            PathBuf::from("/work/.ort/lib").join(&name),
+            PathBuf::from(&name),
+        ]
+    );
+}
+
+#[test]
+fn ort_search_without_known_dirs_still_ends_with_bare_name() {
+    let name = platform_lib_name();
+    let paths = ort_search_paths(None, None);
+    assert_eq!(
+        paths,
+        vec![PathBuf::from(".ort/lib").join(&name), PathBuf::from(&name)]
     );
 }
