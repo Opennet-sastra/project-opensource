@@ -24,6 +24,10 @@ impl fmt::Debug for Secret {
 }
 
 /// Register number and password. Held in memory only; the app owns any persistence.
+///
+/// For the student portal the password is the student's own password ([`Credentials::new`]).
+/// For the parent portal it is the student's date of birth as `DDMMYYYY`; build those with
+/// [`Credentials::parent`].
 #[derive(Clone)]
 pub struct Credentials {
     reg_no: String,
@@ -37,6 +41,12 @@ impl Credentials {
             reg_no: reg_no.into(),
             password: Secret::new(password),
         }
+    }
+
+    /// Parent-portal credentials: register number plus the student's date of birth, sent as
+    /// `DDMMYYYY` (e.g. 5 March 2004 becomes `05032004`).
+    pub fn parent(reg_no: impl Into<String>, date_of_birth: chrono::NaiveDate) -> Self {
+        Self::new(reg_no, date_of_birth.format("%d%m%Y").to_string())
     }
 
     /// Register number.
@@ -69,5 +79,13 @@ mod tests {
         let shown = format!("{c:?}");
         assert!(!shown.contains("hunter2"));
         assert!(!shown.contains("123456789"));
+    }
+
+    #[test]
+    fn parent_password_is_dob_ddmmyyyy() {
+        let dob = chrono::NaiveDate::from_ymd_opt(2004, 3, 5).unwrap();
+        let c = Credentials::parent("123456789", dob);
+        assert_eq!(c.password().expose(), "05032004");
+        assert_eq!(c.reg_no(), "123456789");
     }
 }

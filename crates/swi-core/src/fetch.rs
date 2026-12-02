@@ -25,7 +25,11 @@ impl<T> Raw<T> {
 /// Outcome of fetching one module.
 ///
 /// A failure is never presented as empty data, and partial data survives a failure.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// Serializes adjacently tagged: `{"status":"Fresh","data":...}`, `{"status":"Empty"}`,
+/// `{"status":"Failed","data":{"error":...,"partial":...}}`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "status", content = "data")]
 #[must_use]
 pub enum FetchResult<T> {
     /// Data was fetched and parsed.

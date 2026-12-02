@@ -46,7 +46,16 @@ openssl s_client -4 -tls1_2 -cipher AES128-GCM-SHA256 \
 
 ## Done when
 
-- [ ] `SastraPublicSource::fetch_public_data()` returns real data on Linux and Windows
+- [x] `SastraPublicSource::fetch_public_data()` returns real data on Linux (verified live
+      2026-12-01; Windows not tested — SChannel supports the offered suites)
 - [ ] The portal clients still use rustls; leave a comment explaining the split
-- [ ] Builds for `aarch64-linux-android` (see task 07)
-- [ ] Measure and note the release binary size increase in the PR
+      (the public client documents the split; **`swi-portal`'s `ReqwestClient` must
+      call `.use_rustls_tls()`**: with `native-tls` compiled into the same build,
+      reqwest's default backend becomes native-tls)
+- [ ] Builds for `aarch64-linux-android` (see task 07) — not checked: target/NDK
+      not installed on the dev machine. On Android OpenSSL finds no system CA
+      directory, so the client also trusts the bundled DigiCert Global Root G2
+      (`crates/scraper/certs/`), the root of the `*.sastra.edu` chain.
+- [x] Measure and note the release binary size increase in the PR: the
+      stripped release `examples/public` binary on x86_64 Linux grows from
+      4.55 MiB (rustls only) to 10.07 MiB with vendored OpenSSL (+5.5 MiB)

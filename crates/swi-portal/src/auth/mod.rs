@@ -1,11 +1,12 @@
 //! Login, session validation and logout.
 //!
-//! Flow (confirmed against the live portal, see `docs/scraper-roadmap.md` section 9):
-//! 1. `GET /sastrapwi/` creates a `JSESSIONID`.
+//! Flow (confirmed against the live student portal, see `docs/scraper-roadmap.md` section 9; the
+//! parent portal serves the identical form under `/sastraparentweb/`):
+//! 1. `GET <base>/` creates a `JSESSIONID`.
 //! 2. `GET stickyImg` returns the captcha PNG for that session. The first call after the cookie
 //!    rotates can return an empty body; ask again with the new cookie.
-//! 3. `POST /sastrapwi/` with `txtRegNumber`, `txtPwd`, `txtPA=1`, `answer`. Success is a redirect.
-//! 4. `GET Logout.jsp` ends the session.
+//! 3. `POST <base>/` with `txtRegNumber`, `txtPwd`, `txtPA=1`, `answer`. Success is a redirect.
+//! 4. `GET <PortalKind::logout_path>` ends the session.
 //!
 //! `txtPA=2` is the *forgot password* action and is never sent.
 
@@ -21,10 +22,6 @@ use swi_core::{
 
 const PNG_MAGIC: &[u8] = b"\x89PNG";
 const CAPTCHA_FETCH_TRIES: u32 = 4;
-/// Logout page (redirects to the portal root when it ends a live session).
-pub(crate) const LOGOUT_PATH: &str = "usermanager/Logout.jsp";
-/// Page used to confirm a session is alive.
-pub(crate) const HOME_PATH: &str = "usermanager/home.jsp";
 
 fn blank_session() -> Session {
     Session::new(BTreeMap::new(), chrono::Utc::now().with_timezone(&ist()))
@@ -97,7 +94,10 @@ async fn submit(
     let response = transport.post_login(form, session).await?;
     match response.status {
         301 | 302 | 303 | 307 | 308 => {
-            let target = response.header("location").unwrap_or(HOME_PATH).to_owned();
+            let target = response
+                .header("location")
+                .unwrap_or(transport.kind().home_path())
+                .to_owned();
             let landed = transport.get(&target, session).await?;
             match ensure_logged_in(&landed) {
                 Ok(()) => Ok(()),
@@ -121,7 +121,9 @@ async fn submit(
 /// Confirm a session still works. `Err(SessionExpired)` means log in again.
 pub(crate) async fn check_session(transport: &Transport, session: &Session) -> Result<()> {
     let mut working = session.clone();
-    let response = transport.get(HOME_PATH, &mut working).await?;
+    let response = transport
+        .get(transport.kind().home_path(), &mut working)
+        .await?;
     ensure_logged_in(&response)
 }
 
@@ -141,7 +143,9 @@ pub(crate) fn ensure_logged_in(response: &HttpResponse) -> Result<()> {
 /// End the session on the server. The only session action the crate performs besides login.
 pub(crate) async fn logout(transport: &Transport, session: &Session) -> Result<()> {
     let mut working = session.clone();
-    let response = transport.get(LOGOUT_PATH, &mut working).await?;
+    let response = transport
+        .get(transport.kind().logout_path(), &mut working)
+        .await?;
     // A live session is answered with a redirect to the portal root; an empty 404 means it was
     // already dead.
     match response.status {

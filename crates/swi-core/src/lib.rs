@@ -1,8 +1,8 @@
 //! Shared contracts for the SWI portal scraper.
 //!
 //! This crate has no networking and no HTML parsing. It defines the types every other crate
-//! agrees on: [`Error`], [`FetchResult`], [`Raw`], [`Session`], [`Credentials`], the transport
-//! and captcha traits, and [`ClientConfig`].
+//! agrees on: [`Error`], [`FetchResult`], [`Raw`], [`Session`], [`Credentials`], [`PortalKind`],
+//! the transport and captcha traits, and [`ClientConfig`].
 //!
 //! # Logging and redaction rules
 //!
@@ -21,6 +21,7 @@ mod config;
 mod error;
 mod fetch;
 mod http;
+mod portal;
 mod secret;
 mod session;
 mod time;
@@ -30,6 +31,7 @@ pub use config::{ClientConfig, RetryPolicy};
 pub use error::{Error, Result};
 pub use fetch::{FetchResult, Raw};
 pub use http::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+pub use portal::PortalKind;
 pub use secret::{Credentials, Secret};
 pub use session::Session;
 pub use time::{ist, IST_OFFSET_SECS};

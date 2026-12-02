@@ -7,6 +7,8 @@ members = [
     "crates/scraper",
     "crates/captcha",
     "crates/login-test",
+    "crates/storage",
+    "crates/sastrakit",
 ]
 
 [workspace.package]

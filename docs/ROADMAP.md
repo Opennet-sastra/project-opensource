@@ -37,7 +37,7 @@ sastrakit is split into two parts:
 Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
 
 ### Networking
-- [ ] **Public-site TLS** *(assigned)*. `www.sastra.edu` only negotiates
+- [ ] **Public-site TLS** *(fixed and verified live on Linux; Android build and Windows run pending, see task 01)*. `www.sastra.edu` only negotiates
       legacy TLS 1.2 suites (RSA key exchange, or ECDHE with CBC), which
       rustls does not support. The portal (`webstream.sastra.edu`) works with
       rustls. Proposed fix: keep rustls for the portal and use

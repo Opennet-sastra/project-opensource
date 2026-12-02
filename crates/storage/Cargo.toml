@@ -1,0 +1,24 @@
+[package]
+name = "sastrakit-storage"
+description = "SQLite storage for sastrakit: schema, migrations, typed writes and reads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "sastrakit_storage"
+
+[lints]
+workspace = true
+
+[dependencies]
+# `bundled` compiles SQLite from source, so Android gets a known SQLite
+# (>= 3.38 is needed for STRICT tables and unixepoch()).
+rusqlite = { version = "0.43", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+zeroize = "1"
