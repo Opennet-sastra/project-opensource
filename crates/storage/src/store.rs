@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_sessions_unsupported.sql"),
     // 0003 / 0004 are reserved for parallel branches; keep this list in file-name order.
     include_str!("../migrations/0005_fees.sql"),
+    include_str!("../migrations/0006_academics_extra.sql"),
 ];
 
 /// Schema version this build writes (`PRAGMA user_version`).
@@ -42,6 +43,10 @@ const WIPE_ORDER: &[&str] = &[
     "hostel_logs",
     "hostel_allocations",
     "exam_schedules",
+    // academics extras (0006)
+    "mentors",
+    "arrears",
+    "end_sem_assessments",
     "timetable_slots",
     "semester_results",
     "grades",

@@ -388,6 +388,7 @@ fn populate_everything(store: &Store, s: StudentId) {
         category: Some("core".into()),
         section: Some("A".into()),
         faculty_name: Some("Dr. X".into()),
+        ..Default::default()
     }];
     store
         .replace_courses(s, None, &courses, &h(&courses))
@@ -562,6 +563,7 @@ fn populate_everything(store: &Store, s: StudentId) {
     store
         .record_sync_failure(None, Resource::Calendar, SyncFailure::PortalDown, "503")
         .unwrap();
+    crate::academics_extra::tests::populate(store, s);
 }
 
 mod erased {

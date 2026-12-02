@@ -30,6 +30,7 @@
 //!
 //! Schema: `migrations/0001_init.sql`; design notes: `docs/storage-schema.md`.
 
+mod academics_extra;
 mod error;
 mod read;
 mod records;

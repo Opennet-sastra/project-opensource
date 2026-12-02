@@ -62,6 +62,12 @@ pub struct CourseRow {
     pub category: Option<String>,
     pub section: Option<String>,
     pub faculty_name: Option<String>,
+    /// Portal staff code of the faculty (`C1234`), when shown (migration 0006).
+    #[serde(default)]
+    pub faculty_code: Option<String>,
+    /// Google Classroom code (migration 0006).
+    #[serde(default)]
+    pub gcr_code: Option<String>,
 }
 
 /// Course-wise attendance totals.
@@ -277,4 +283,42 @@ pub struct FileRecord {
     pub size: u64,
     pub etag: Option<String>,
     pub fetched_at: i64,
+}
+
+// ── academics extras (migration 0006) ──────────────────────────────────────
+
+/// One end-semester assessment row (resource 57). A course may have one conventional and one
+/// non-conventional row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct EndSemAssessmentRow {
+    pub course_code: String,
+    pub course_title: Option<String>,
+    /// `Sl.No.` as shown.
+    pub serial: Option<u32>,
+    /// `Conventional` / `Non-Conventional` (portal vocabulary). `None` for labs.
+    pub assessment_type: Option<String>,
+    pub question_type: Option<String>,
+    pub description: Option<String>,
+}
+
+/// One course not yet cleared (resource 61).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ArrearRow {
+    pub course_code: String,
+    pub course_title: Option<String>,
+    pub semester_no: Option<u8>,
+    /// Raw portal grade (`F`, `Ab`, ...).
+    pub grade: Option<String>,
+}
+
+/// The student's faculty mentor (resource 41 parent / 43 student). Work details only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MentorRow {
+    /// Portal staff code (`C1234`); the student portal shows it, the parent portal does not.
+    pub staff_code: Option<String>,
+    pub name: String,
+    pub designation: Option<String>,
+    pub school: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
 }

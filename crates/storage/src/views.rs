@@ -34,6 +34,8 @@ pub struct CourseView {
     pub section: Option<String>,
     pub faculty_name: Option<String>,
     pub semester_no: Option<u8>,
+    /// Google Classroom code, when the portal shows one (migration 0006).
+    pub gcr_code: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

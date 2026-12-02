@@ -26,6 +26,14 @@ pub enum Resource {
     HostelLogs,
     FeeDues,
     PaymentReceipts,
+    // ── academics extras ──
+    /// End-semester assessment pattern per course (resource 57).
+    EndSemAssessment,
+    /// Courses not yet cleared (resource 61).
+    Arrears,
+    /// The student's faculty mentor (resource 41 parent / 43 student).
+    Mentor,
+    // ── end academics extras ──
     // Public (student-independent) resources.
     Announcements,
     Calendar,
@@ -36,7 +44,7 @@ pub enum Resource {
 
 impl Resource {
     /// Every resource, student-specific first.
-    pub const ALL: [Resource; 19] = [
+    pub const ALL: [Resource; 22] = [
         Resource::Profile,
         Resource::Courses,
         Resource::AttendanceSummary,
@@ -51,6 +59,10 @@ impl Resource {
         Resource::HostelLogs,
         Resource::FeeDues,
         Resource::PaymentReceipts,
+        // academics extras
+        Resource::EndSemAssessment,
+        Resource::Arrears,
+        Resource::Mentor,
         Resource::Announcements,
         Resource::Calendar,
         Resource::MessMenu,
@@ -75,6 +87,10 @@ impl Resource {
             Resource::HostelLogs => "hostel_logs",
             Resource::FeeDues => "fee_dues",
             Resource::PaymentReceipts => "payment_receipts",
+            // academics extras
+            Resource::EndSemAssessment => "end_sem_assessment",
+            Resource::Arrears => "arrears",
+            Resource::Mentor => "mentor",
             Resource::Announcements => "announcements",
             Resource::Calendar => "calendar",
             Resource::MessMenu => "mess_menu",
@@ -112,6 +128,7 @@ impl Resource {
                 | Resource::ExamSchedule
                 | Resource::FeeDues
                 | Resource::PaymentReceipts
+                | Resource::Arrears
                 | Resource::Announcements
                 | Resource::Calendar
         )

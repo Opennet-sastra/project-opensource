@@ -33,7 +33,8 @@ impl Store {
         let conn = self.conn();
         query_vec(
             &conn,
-            "SELECT c.code, c.base_code, c.title, c.credits, c.category, e.section, f.name, e.semester_no
+            "SELECT c.code, c.base_code, c.title, c.credits, c.category, e.section, f.name, e.semester_no,
+                    e.gcr_code
              FROM enrollments e JOIN courses c ON c.id = e.course_id
              LEFT JOIN faculty f ON f.id = e.faculty_id
              WHERE e.student_id = ?1 AND e.registered = 1
@@ -51,6 +52,7 @@ impl Store {
                     section: r.get(5)?,
                     faculty_name: r.get(6)?,
                     semester_no: r.get(7)?,
+                    gcr_code: r.get(8)?,
                 })
             },
         )

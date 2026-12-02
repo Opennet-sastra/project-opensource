@@ -43,7 +43,15 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
-    fn sid(&self) -> Result<i64> {
+    /// Whole-student scope (no semester), for reads that reuse a row's `load`.
+    pub(crate) fn student(student: StudentId) -> Self {
+        Self {
+            student: Some(student.0),
+            semester: None,
+        }
+    }
+
+    pub(crate) fn sid(&self) -> Result<i64> {
         self.student.ok_or(Error::UnknownStudent(0))
     }
 }
@@ -134,6 +142,32 @@ fn ensure_enrollment(
     Ok(conn.last_insert_rowid())
 }
 
+/// Faculty row for a staff code (academics extras, migration 0006): by code first, then an
+/// uncoded row with the same name (which gets the code), else a new row. The name is refreshed.
+fn ensure_coded_faculty(conn: &Connection, code: &str, name: &str) -> Result<i64> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM faculty
+             WHERE staff_code = ?1 OR (staff_code IS NULL AND name = ?2)
+             ORDER BY staff_code IS NULL, id LIMIT 1",
+            params![code, name],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = found {
+        conn.execute(
+            "UPDATE faculty SET staff_code = ?2, name = ?3, updated_at = unixepoch() WHERE id = ?1",
+            params![id, code, name],
+        )?;
+        return Ok(id);
+    }
+    conn.execute(
+        "INSERT INTO faculty (name, staff_code) VALUES (?1, ?2)",
+        params![name, code],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
 fn ensure_faculty(conn: &Connection, name: &str) -> Result<i64> {
     let found: Option<i64> = conn
         .query_row(
@@ -163,7 +197,7 @@ fn enroll(
 
 /// Best existing enrollment for a code (exact code first, then base code;
 /// latest semester first). Never creates rows.
-fn find_enrollment(conn: &Connection, student: i64, code: &str) -> Result<Option<i64>> {
+pub(crate) fn find_enrollment(conn: &Connection, student: i64, code: &str) -> Result<Option<i64>> {
     Ok(conn
         .query_row(
             "SELECT e.id FROM enrollments e JOIN courses c ON c.id = e.course_id
@@ -565,7 +599,8 @@ impl Row for CourseRow {
     fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
         query_vec(
             conn,
-            "SELECT c.code, c.title, c.credits, c.category, e.section, f.name
+            "SELECT c.code, c.title, c.credits, c.category, e.section, f.name, f.staff_code,
+                    e.gcr_code
              FROM enrollments e JOIN courses c ON c.id = e.course_id
              LEFT JOIN faculty f ON f.id = e.faculty_id
              WHERE e.student_id = ?1 AND e.semester_no IS ?2 AND e.registered = 1 ORDER BY e.id",
@@ -578,6 +613,8 @@ impl Row for CourseRow {
                     category: r.get(3)?,
                     section: r.get(4)?,
                     faculty_name: r.get(5)?,
+                    faculty_code: r.get(6)?,
+                    gcr_code: r.get(7)?,
                 })
             },
         )
@@ -598,16 +635,16 @@ impl Row for CourseRow {
             self.category.as_deref(),
         )?;
         let e = ensure_enrollment(conn, s.sid()?, course, s.semester)?;
-        let faculty = self
-            .faculty_name
-            .as_deref()
-            .map(|n| ensure_faculty(conn, n))
-            .transpose()?;
+        let faculty = match (self.faculty_code.as_deref(), self.faculty_name.as_deref()) {
+            (Some(code), Some(name)) => Some(ensure_coded_faculty(conn, code, name)?),
+            (_, Some(name)) => Some(ensure_faculty(conn, name)?),
+            _ => None,
+        };
         conn.execute(
             "UPDATE enrollments SET registered = 1, section = ?2,
-                 faculty_id = coalesce(?3, faculty_id), updated_at = unixepoch()
+                 faculty_id = coalesce(?3, faculty_id), gcr_code = ?4, updated_at = unixepoch()
              WHERE id = ?1",
-            params![e, self.section, faculty],
+            params![e, self.section, faculty, self.gcr_code],
         )?;
         Ok(())
     }
