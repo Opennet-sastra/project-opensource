@@ -21,9 +21,40 @@ pub fn is_no_records(doc: &Document) -> bool {
     })
 }
 
+// ── academics extras: per-page empty wording ──
+
+/// Empty state of "Arrear Details" (resource 61): the column headers are rendered, followed by a
+/// single-cell row with this text.
+pub const NO_ARREARS: &str = "No Arrear(s) Found";
+
+/// True when some table row in `doc` is a single non-blank cell reading `message`
+/// (case-insensitive, trailing `.` ignored), even below header rows. For pages whose empty state
+/// keeps the column headers (unlike [`is_no_records`]). Comments and scripts are not looked at.
+pub fn has_message_row(doc: &Document, message: &str) -> bool {
+    let wanted = message.trim_end_matches('.');
+    parse::select_all(doc, "table").into_iter().any(|t| {
+        parse::table_rows(t).iter().any(|row| {
+            let cells: Vec<&String> = row.iter().filter(|c| !c.is_empty()).collect();
+            cells.len() == 1 && cells[0].trim_end_matches('.').eq_ignore_ascii_case(wanted)
+        })
+    })
+}
+
+// ── end academics extras ──
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_a_message_row_below_headers() {
+        let html = r"<table><tr><td>Arrear Details</td></tr>
+            <tr><td>Sl.No.</td><td>Code</td></tr><tr><td colspan=5>No Arrear(s) Found</td></tr></table>
+            <!-- <table><tr><td>No records found.</td></tr></table> -->";
+        let doc = parse::document(html);
+        assert!(has_message_row(&doc, NO_ARREARS));
+        assert!(!has_message_row(&doc, "No records found."));
+    }
 
     #[test]
     fn detects_the_dispatcher_empty_state() {

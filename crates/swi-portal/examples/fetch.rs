@@ -40,6 +40,8 @@ use swi_portal::{
 };
 // fees (phases 13, 14)
 use swi_portal::modules as fees;
+// academics extras
+use swi_portal::modules as extras;
 
 type Parser = fn(&str) -> FetchResult<Value>;
 
@@ -85,6 +87,30 @@ const PARSERS: &[(PageId, Parser)] = &[
     (PageId::ExamSchedule, erased::<exam_schedule::ExamSchedule>),
     (PageId::NominalRoll, erased::<exam_schedule::NominalRoll>),
     (PageId::HallPlan, erased::<exam_schedule::HallPlan>),
+    // ── academics extras ──
+    (
+        PageId::CurrentCourses,
+        erased::<extras::current_courses::CurrentCourses>,
+    ),
+    (
+        PageId::EndSemAssessment,
+        erased::<extras::end_sem_assessment::EndSemAssessment>,
+    ),
+    (
+        PageId::HallTicket,
+        erased::<extras::hall_ticket::HallTicket>,
+    ),
+    (PageId::Arrears, erased::<extras::arrears::Arrears>),
+    (PageId::MentorParent, erased::<extras::mentor::MentorParent>),
+    (
+        PageId::MentorStudent,
+        erased::<extras::mentor::MentorStudent>,
+    ),
+    (
+        PageId::CourseLog,
+        erased::<extras::course_log::CourseLogIndex>,
+    ),
+    // ── end academics extras ──
 ];
 
 /// Run a typed page parser and turn its output into JSON.

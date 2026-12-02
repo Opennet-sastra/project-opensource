@@ -80,6 +80,14 @@ pub mod internal_marks;
 pub mod profile;
 mod tables;
 pub mod timetable;
+// ── academics extras (resources 37, 40, 41/43, 57, 61; course log) ──
+pub mod arrears;
+pub mod course_log;
+pub mod current_courses;
+pub mod end_sem_assessment;
+pub mod hall_ticket;
+pub mod mentor;
+// ── end academics extras ──
 
 /// A parsed portal page. Implemented by every page module; see the [module docs](self) for the
 /// template.
@@ -138,7 +146,8 @@ pub enum PageId {
     FeeDueResource,
     /// Hour-wise attendance.
     HourWiseAttendance,
-    /// Course log (may need a course selection first).
+    /// Course log landing page: a course selector; the log itself loads by AJAX GET from
+    /// `academy/StudentCourseLogDetailsInner.jsp` once a course is picked.
     CourseLog,
     /// Internal mark details (academy page; resource 22 may supersede it).
     InternalMarkDetails,
@@ -156,6 +165,19 @@ pub enum PageId {
     NominalRoll,
     /// End-semester hall plan: venue/seat (resource 27).
     HallPlan,
+    // ── academics extras ──
+    /// "COURSES (CURRENT SEMESTER)" with faculty and GCR code (resource 40).
+    CurrentCourses,
+    /// End-semester assessment pattern per course (resource 57).
+    EndSemAssessment,
+    /// Hall ticket landing page: instructions + print button, no exam rows (resource 37).
+    HallTicket,
+    /// Arrear details (resource 61).
+    Arrears,
+    /// Mentor details on the parent portal (resource 41).
+    MentorParent,
+    /// Mentor details on the student portal (resource 43).
+    MentorStudent,
 }
 
 /// Path of the generic resource dispatcher page (`getStudentDetails(N)` in the sidebar).
@@ -207,6 +229,13 @@ impl PageId {
         Self::GeneralProfile,
         Self::NominalRoll,
         Self::HallPlan,
+        // academics extras
+        Self::CurrentCourses,
+        Self::EndSemAssessment,
+        Self::HallTicket,
+        Self::Arrears,
+        Self::MentorParent,
+        Self::MentorStudent,
     ];
 
     /// Path relative to the portal base.
@@ -241,6 +270,13 @@ impl PageId {
             Self::GeneralProfile => "resource/StudentDetailsResources.jsp?resourceid=1",
             Self::NominalRoll => "resource/StudentDetailsResources.jsp?resourceid=29",
             Self::HallPlan => "resource/StudentDetailsResources.jsp?resourceid=27",
+            // academics extras
+            Self::CurrentCourses => "resource/StudentDetailsResources.jsp?resourceid=40",
+            Self::EndSemAssessment => "resource/StudentDetailsResources.jsp?resourceid=57",
+            Self::HallTicket => "resource/StudentDetailsResources.jsp?resourceid=37",
+            Self::Arrears => "resource/StudentDetailsResources.jsp?resourceid=61",
+            Self::MentorParent => "resource/StudentDetailsResources.jsp?resourceid=41",
+            Self::MentorStudent => "resource/StudentDetailsResources.jsp?resourceid=43",
         }
     }
 
@@ -274,6 +310,13 @@ impl PageId {
             Self::GeneralProfile => "general_profile",
             Self::NominalRoll => "nominal_roll",
             Self::HallPlan => "hall_plan",
+            // academics extras
+            Self::CurrentCourses => "current_courses",
+            Self::EndSemAssessment => "end_sem_assessment",
+            Self::HallTicket => "hall_ticket",
+            Self::Arrears => "arrears",
+            Self::MentorParent => "mentor_parent",
+            Self::MentorStudent => "mentor_student",
         }
     }
 

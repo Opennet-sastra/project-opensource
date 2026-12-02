@@ -71,6 +71,23 @@ pub(crate) fn raw_date(text: &str) -> Option<Raw<NaiveDate>> {
     parse::raw_date(text)
 }
 
+/// A staff cell as the portal writes it, `C1234 - Surname, Initials`, split into
+/// `(staff code, name)`. Without a recognisable code prefix the whole text is the name.
+pub(crate) fn split_staff(text: &str) -> (Option<String>, Option<String>) {
+    let t = parse::normalize_text(text);
+    if let Some((code, name)) = t.split_once(" - ") {
+        let code = code.trim();
+        let is_code = !code.is_empty()
+            && code.chars().all(|c| c.is_ascii_alphanumeric())
+            && code.chars().any(|c| c.is_ascii_digit())
+            && code.chars().any(|c| c.is_ascii_alphabetic());
+        if is_code {
+            return (Some(code.to_owned()), parse::non_blank(name));
+        }
+    }
+    (None, parse::non_blank(&t))
+}
+
 /// Exam month/year as the portal writes it (`Nov / 2024`, `NOV-2024`) normalised to `NOV 2024`.
 /// Unknown shapes are returned normalised but otherwise unchanged.
 pub fn exam_session_label(text: &str) -> String {
@@ -96,6 +113,20 @@ mod tests {
         assert_eq!(exam_session_label("\nNov / 2024"), "NOV 2024");
         assert_eq!(exam_session_label("MAY-2025"), "MAY 2025");
         assert_eq!(exam_session_label("odd text"), "odd text");
+    }
+
+    #[test]
+    fn staff_cells_split() {
+        assert_eq!(
+            split_staff(" C9001 - Teacher, A B "),
+            (Some("C9001".into()), Some("Teacher, A B".into()))
+        );
+        assert_eq!(split_staff("Teacher, A"), (None, Some("Teacher, A".into())));
+        assert_eq!(
+            split_staff("Asst Prof - III"),
+            (None, Some("Asst Prof - III".into()))
+        );
+        assert_eq!(split_staff(""), (None, None));
     }
 
     #[test]
