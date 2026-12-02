@@ -163,16 +163,16 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 0 | Foundations | done | | `swi-core` crate; decisions in section 9 |
 | 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
 | 2 | Engine and helpers | done (offline-tested; capture not yet run live) | | `engine`, `parse`, `modules` (`Page`, `PageId` registry); parent portal via `PortalKind`; `capture` / `fetch --offline` examples. See 2026-12-01 log |
-| 3 | Student Profile | not started | | |
-| 4 | Courses | not started | | |
-| 5 | End Semester Assessment | not started | | |
-| 6 | Timetable | not started | | |
-| 7 | Internal Marks | not started | | |
+| 3 | Student Profile | done (offline-verified on student + parent captures) | | `modules::profile`: `Home` (home.jsp "Your/Wards Info" panel → reg no, name, programme, semester) and `GeneralProfile` (resource 1: name, reg no, photo path, gauges; DOB/parent/gender never parsed). Synced (`Home` only) via new `Store::replace_profile`. See 2026-12-02 academics log |
+| 4 | Courses | done (offline-verified on student + parent captures) | | `modules::courses` (resource 4): every semester's courses + syllabus attachment link → `replace_courses` once per semester. Resource 40 "Courses (Current Semester)" not captured yet |
+| 5 | End Semester Assessment | not started | | sidebar resource 57; outside the captured 1..30 range |
+| 6 | Timetable | done (offline-verified on student + parent captures) | | `modules::timetable`: grid (day × period, `CODE-SECTION`), bell schedule (12-hour clock, normalised to 24h), course/faculty/venue table → `timetable_slots` + `period_times` |
+| 7 | Internal Marks | done (offline-verified on student + parent captures) | | `modules::internal_marks` (resource 22): CIA totals + components, raw text kept (`Absent` ≠ 0) → `internal_marks` (CIA total as component `CIA Mark`) |
 | 8 | Attendance | done (offline-verified on student + parent captures) | | `modules::attendance` (resource 7): course-wise + cumulative monthly; no overall row exists. Synced to `attendance_summary` + `attendance_monthly`. See 2026-12-01 attendance/hostel log |
 | 9 | Hour Wise Attendance | superseded | | `studentHourWiseAttendance.jsp` is 404 on both portals; hour-level data comes from Absent Details (phase 10), absences only |
 | 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Synced to `attendance_logs` with status `A` |
-| 11 | Exam Schedule | not started | | |
-| 12 | Credits / Marks | not started | | |
+| 11 | Exam Schedule | done (offline-verified; hall plan only in its empty state) | | `modules::exam_schedule`: resources 23 (schedule), 29 (nominal roll), 27 (hall plan) → `exam_schedules` |
+| 12 | Credits / Marks | done (offline-verified on student + parent captures) | | `modules::grades` (resource 28): grades, SGPA table, CGPA row → `grades` + `semester_results` |
 | 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) → `payment_receipts`. See 2026-12-02 log |
 | 14 | Fee Due | done (offline-verified; SRC / Chennai tabs not captured) | | `modules::fee_due` (index + `Feedue.jsp?arg=N`, student), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`. See 2026-12-02 log |
 | 15 | Facade, docs, release | not started | | |
@@ -399,6 +399,81 @@ and `https://webstream.sastra.edu/evarsityFeePayment/`. Denylist fragments added
   `funVerification` and pending-online-receipt code) and a waived state were never seen.
 - Whether parent resource 20 shows `No Record(s) Found` when nothing is due (assumed, as on other
   resource pages).
+
+### 2026-12-02: Phases 3, 4, 6, 7, 11, 12 (academics)
+
+All pages are plain GETs of server-rendered HTML on both portals with the same layout (the parent
+copies lack the student-portal head, so they are smaller). Offline `fetch --offline` gives `Fresh`
+for every page below on both capture sets, except the hall plan (`Empty`, correct for now).
+
+**Pages and markers**
+- `usermanager/home.jsp` (`PageId::Home`, `modules::profile::Home`): side panel
+  `div.paneltitle0N` titled `Your Info` (student) / `Wards Info` (parent), then
+  `ul.leftnavlinks01` items: register no, name, programme, institution line, `<roman> Semester`.
+  Markers `leftnavlinks01`, `Info`; the panel is found by its title ending in "Info".
+- Resource 1 `GENERAL PROFILE` (`PageId::GeneralProfile`): label/value rows plus the photo
+  (`#divImage img`, `../resource/Image/<id>.jpg`) and two gauges (`#divAttendance data-percent`,
+  `#divAcademic data-text="<cgpa> CGPA"`). The page also shows date of birth (the parent portal
+  password), father's name and gender: **never parsed or emitted** (only the name and register-no
+  rows are looked up). Not part of the sync (home already gives the stored fields; no photo column).
+- Resource 4 `COURSES`: `Code | Description | Sem. | Credit | Syllabus`; syllabus cell links to
+  `../attachment/<id>` (text = file name). Lists **every semester so far**, so the facade writes one
+  `replace_courses` per semester (derived hash `<hash>#<sem>`; the hash skip only holds within a
+  semester, cheap at weekly staleness).
+- `academy/frmStudentTimetable.jsp`: form `#frmStudentTimetable`, grid `table#courseDetails`
+  (row 1: blank `rowspan=2` cell + periods 1..11; row 2: bell schedule; then `Mon`..`Sat`, cell
+  `CODE-SECTION` or blank) and a `Code | Description | Section | Faculty | Venue` table (venue like
+  `R101, BLOCK`). **Bell schedule is on the page**, in 12-hour clock without AM/PM
+  (`12:00-01:00`, last period `07:30-08:30`): times are moved +12h whenever they go backwards.
+  Written to `period_times` (public table) from the timetable sync.
+- Resource 22: `CIA Marks` (`Sub Code | Description | CIA Mark`) and `INTERNAL MARK DETAILS`
+  (`Sub Code | Description | Component | Mark Obtained | Max. Mark`, marks like `14.00`, absences
+  as `Absent`). Both found by headers; neither table and no `No Record(s) Found` → `LayoutChanged`.
+  The CIA total is the portal's own weighting (not the component sum); stored as component
+  `CIA Mark` with no max.
+- Resource 28 `MARKS & GRADES OBTAINED` (inside `div#mark`): `Sem | Mon./Year | Code | Description |
+  CIA | Credit | Grade` (session `Nov / 2024` → `NOV 2024`), a `CGPA` row (label cell spans 6
+  columns), and an `SGPA` table (`SEM. | SGPA`) that the raw HTML opens **inside** the first table
+  without a cell; html5ever closes the outer table, so it is found by headers. CGPA is stored on the
+  latest semester's `semester_results` row.
+- Resource 23 `EXAMINATION SCHEDULE`: `Exam Date | Exam Time | Subject Code | Description | Status`
+  (`05-11-2030`, `09:30 AM - 12:30 PM`, status `Present`), a footnote row spanning all columns, and
+  **no closing `</TABLE>`** (why a naive regex found 0 tables). Only end-semester theory papers;
+  practicals/projects are "contact your school".
+- Resource 29 `NOMINAL ROLL - SUBJECTS APPEARING FOR END SEMESTER EXAMINATIONS`:
+  `Sl.No. | Exam Month / Year | Sub.Code | Sub. Description`. Subjects not in resource 23 are stored
+  as TBA (`exam_date` NULL), `exam_type` `End semester`.
+- Resource 27 Hall Plan: empty state is a single header row `Hall Plan not yet scheduled` → `Empty`.
+  The published layout was never captured: the parser takes the first table whose header row has a
+  code column and a hall/venue/room/seat column and keeps every column; the facade ignores a hall-plan
+  failure (logged) so it can never block the schedule.
+- Every resource page ends in a leaked, unterminated JSP comment (`<!-- else if (intResourceId ==
+  20) ...`); text checks must not look inside comments (empty state uses
+  `empty_state::is_no_records`).
+
+**Other resource ids (1..30, both portals)**: 2, 5, 6, 9, 10, 11, 14, 16, 17, 18, 19, 21 are an
+identical shell whose only content is `Dear , Please contact admin office!`; 20 (student) is the
+shell with an empty body (20 is the parent's fee-due page); 30 is a bare `No Record(s) Found` row
+with no title. None carries academics data. Resource 8 is the counseling request form and **13 its
+save handler** (student: empty body; parent: "Counseling Request Not Saved ....!"): both are now in
+`FORBIDDEN_RESOURCE_IDS` and no longer captured. The sidebar also links resources 35, 37 (hall ticket), 40 (current-semester courses),
+43, 57 (end-sem assessment), 61 (arrears), 64 — not captured yet.
+
+**Facade (`sastrakit::academics`)**: `Profile` (home), `Courses`, `Timetable`, `InternalMarks`,
+`Grades`, `SemesterResults` (fetches resource 28 again, G54), `ExamSchedule` (23 + 29 + 27). All in
+`DEFAULT_PARENT_RESOURCES`. `Profile` now runs **first** in `SYNC_PRIORITY`: it stores
+`current_semester`, and every current-semester write (attendance, timetable, marks, exams) uses that
+stored value, so they share enrollments with the current semester's courses.
+
+**Storage**: no migration. Added `Store::replace_profile(student, &StudentRecord, hash)` (a `Row`
+impl over the student's own row, `None` keeps the stored value, `sync_state` bookkeeping).
+
+**Open**
+- Hall plan and a populated "not yet published" exam schedule have not been seen; nor an internal
+  marks page before any mark is entered.
+- Photo URL and syllabus links are parsed but not stored (no columns); the syllabus attachment id
+  could feed the file downloader (`files.attachment_id`).
+- Resources 40, 57, 61 (current-semester courses, end-sem assessment, arrears) need a capture.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 
