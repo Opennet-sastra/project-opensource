@@ -3,9 +3,10 @@
 //! * [`AttendanceSummary`] and [`AttendanceMonthly`] both read resource 7 (two tables on one
 //!   page). Each fetches it on its own, so a full sync requests that page twice (G54: no
 //!   response sharing between resources yet).
-//! * [`AttendanceLogs`] reads resource 25 (absent details): one row per **absent** hour, stored
-//!   with status [`ABSENT`]. Present hours are not on any page that works (the hour-wise pages
-//!   return 404), so `attendance_logs` holds absences only.
+//! * [`AttendanceLogs`] reads the hour-wise grid (`academy/studentHourWiseAttendance.jsp`, both
+//!   portals): **every** marked hour with its raw status (`P`, `A`, ...). Resource 25 (absent
+//!   details) is read too: it adds the course code to the hours it lists, and is the fallback
+//!   source (absences only, status [`ABSENT`]) when the grid fails. See [`merge_logs`].
 //! * [`Hostel`] reads resource 3. A row also marks the student as a hosteler; an empty page
 //!   clears the allocation but leaves the residence alone (no page states "day scholar").
 
@@ -15,12 +16,13 @@ use sastrakit_storage::{
     AttendanceLogRow, AttendanceMonthlyRow, AttendanceSummaryRow, ChangeSet, HostelRow, Residence,
     Resource, Store, StudentId, StudentRecord,
 };
-use swi_core::{FetchResult, Session};
+use swi_core::{Error as PortalError, FetchResult, Session};
 use swi_portal::{
     modules::{
         absent_hours::{self, AbsentHour},
         attendance::{self, AttendanceReport},
         hostel::{self, HostelAllocation},
+        hour_wise::{self, HourWiseReport},
     },
     PortalClient,
 };
@@ -140,12 +142,22 @@ fn monthly_rows(page: AttendanceReport) -> Vec<AttendanceMonthlyRow> {
         .collect()
 }
 
-/// Resource 25 (absent hours) → `attendance_logs`.
+/// The two pages behind `attendance_logs`. `None` = that page was empty or failed (see
+/// [`combine_sources`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct LogSources {
+    /// Hour-wise grid.
+    grid: Option<HourWiseReport>,
+    /// Resource 25 rows.
+    absences: Option<Vec<AbsentHour>>,
+}
+
+/// Hour-wise grid (+ resource 25) → `attendance_logs`.
 pub(crate) struct AttendanceLogs;
 
 #[async_trait]
 impl PortalResource for AttendanceLogs {
-    type Output = Vec<AbsentHour>;
+    type Output = LogSources;
     type Rows = Vec<AttendanceLogRow>;
 
     fn resource(&self) -> Resource {
@@ -156,12 +168,19 @@ impl PortalResource for AttendanceLogs {
         &self,
         client: &PortalClient,
         session: &Session,
-    ) -> swi_core::Result<FetchResult<Vec<AbsentHour>>> {
-        client.fetch::<absent_hours::AbsentHours>(session).await
+    ) -> swi_core::Result<FetchResult<LogSources>> {
+        let grid = client
+            .fetch::<hour_wise::HourWiseAttendance>(session)
+            .await?;
+        if matches!(grid.error(), Some(PortalError::SessionExpired)) {
+            return Ok(FetchResult::failed(PortalError::SessionExpired));
+        }
+        let absences = client.fetch::<absent_hours::AbsentHours>(session).await?;
+        Ok(combine_sources(grid, absences))
     }
 
-    fn to_rows(&self, page: Vec<AbsentHour>) -> Self::Rows {
-        log_rows(page)
+    fn to_rows(&self, sources: LogSources) -> Self::Rows {
+        merge_logs(sources)
     }
 
     fn write(
@@ -173,6 +192,71 @@ impl PortalResource for AttendanceLogs {
     ) -> sastrakit_storage::Result<ChangeSet> {
         store.replace_attendance_logs(student, rows, content_hash)
     }
+}
+
+/// Combine the two page results:
+///
+/// * a session expiry on either page fails the whole resource (so the engine re-logs in);
+/// * both pages failed → the grid's error (nothing is overwritten);
+/// * one page failed → the other alone (grid only: no course codes; resource 25 only: absences
+///   only, the pre-grid behaviour);
+/// * both empty → `Empty`.
+pub(crate) fn combine_sources(
+    grid: FetchResult<HourWiseReport>,
+    absences: FetchResult<Vec<AbsentHour>>,
+) -> FetchResult<LogSources> {
+    fn split<T>(r: FetchResult<T>) -> Result<Option<T>, PortalError> {
+        match r {
+            FetchResult::Fresh(v) => Ok(Some(v)),
+            FetchResult::Empty => Ok(None),
+            FetchResult::Failed { error, .. } => Err(error),
+        }
+    }
+    match (split(grid), split(absences)) {
+        (Err(PortalError::SessionExpired), _) | (_, Err(PortalError::SessionExpired)) => {
+            FetchResult::failed(PortalError::SessionExpired)
+        }
+        (Err(e), Err(_)) => FetchResult::failed(e),
+        (Ok(None), Ok(None) | Err(_)) | (Err(_), Ok(None)) => FetchResult::Empty,
+        (grid, absences) => FetchResult::Fresh(LogSources {
+            grid: grid.ok().flatten(),
+            absences: absences.ok().flatten(),
+        }),
+    }
+}
+
+/// Rows for `attendance_logs`, sorted by (date, period):
+///
+/// * every marked hour of the grid, with its raw symbol as status;
+/// * the course code from resource 25 where it lists the same (date, period);
+/// * resource-25 hours the grid does not have (or all of them when the grid failed), as
+///   [`ABSENT`].
+///
+/// When both pages mark an hour, the grid's status wins.
+pub(crate) fn merge_logs(sources: LogSources) -> Vec<AttendanceLogRow> {
+    let absences = log_rows(sources.absences.unwrap_or_default());
+    let mut rows: std::collections::BTreeMap<(chrono::NaiveDate, u8), AttendanceLogRow> =
+        std::collections::BTreeMap::new();
+    if let Some(grid) = &sources.grid {
+        for (date, mark) in grid.marks() {
+            rows.entry((date, mark.period))
+                .or_insert_with(|| AttendanceLogRow {
+                    log_date: date,
+                    period_no: mark.period,
+                    course_code: None,
+                    status: mark.raw.clone(),
+                });
+        }
+    }
+    for a in absences {
+        let entry = rows
+            .entry((a.log_date, a.period_no))
+            .or_insert_with(|| a.clone());
+        if entry.course_code.is_none() {
+            entry.course_code = a.course_code;
+        }
+    }
+    rows.into_values().collect()
 }
 
 /// One row per (date, hour); the table is unique on that pair, so a repeated portal row keeps
@@ -297,18 +381,135 @@ mod tests {
 
     #[test]
     fn absent_hours_dedupe_on_date_and_period() {
-        let hour = |day, h: u8, code: &str| AbsentHour {
+        let rows = log_rows(vec![
+            absent(3, 2, "A1"),
+            absent(3, 2, "B2"),
+            absent(3, 3, "A1"),
+        ]);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].course_code.as_deref(), Some("A1"));
+        assert_eq!(rows[0].status, ABSENT);
+    }
+
+    fn grid(marks: &[(u32, u8, &str)]) -> HourWiseReport {
+        use swi_portal::modules::hour_wise::{HourMark, HourStatus, HourWiseDay, HourWiseSummary};
+        let mut days: Vec<HourWiseDay> = Vec::new();
+        for &(day, period, raw) in marks {
+            let date = d(2030, 2, day);
+            let mark = HourMark {
+                period,
+                status: HourStatus::from_symbol(raw),
+                raw: raw.into(),
+            };
+            match days.iter_mut().find(|x| x.date.value == date) {
+                Some(x) => x.hours.push(mark),
+                None => days.push(HourWiseDay {
+                    date: Raw::new("x", date),
+                    hours: vec![mark],
+                }),
+            }
+        }
+        HourWiseReport {
+            days,
+            summary: HourWiseSummary::default(),
+        }
+    }
+
+    fn absent(day: u32, h: u8, code: &str) -> AbsentHour {
+        AbsentHour {
             serial: None,
             date: Raw::new("x", d(2030, 2, day)),
             course_code: code.into(),
             base_code: code.into(),
             title: None,
             hour: Raw::new(h.to_string(), h),
+        }
+    }
+
+    #[test]
+    fn grid_rows_get_course_codes_from_resource_25() {
+        let rows = merge_logs(LogSources {
+            grid: Some(grid(&[(4, 2, "P"), (4, 1, "A"), (3, 5, "OD")])),
+            absences: Some(vec![absent(4, 1, "XYZ101"), absent(2, 7, "XYZ202")]),
+        });
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.log_date,
+                    r.period_no,
+                    r.status.as_str(),
+                    r.course_code.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (d(2030, 2, 2), 7, "A", Some("XYZ202")),
+                (d(2030, 2, 3), 5, "OD", None),
+                (d(2030, 2, 4), 1, "A", Some("XYZ101")),
+                (d(2030, 2, 4), 2, "P", None),
+            ]
+        );
+        // Fallback: resource 25 alone.
+        let only = merge_logs(LogSources {
+            grid: None,
+            absences: Some(vec![absent(4, 1, "XYZ101")]),
+        });
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0].status, ABSENT);
+    }
+
+    #[test]
+    fn combining_page_results() {
+        use swi_core::Error;
+        let layout = || Error::LayoutChanged {
+            page: "p".into(),
+            detail: "d".into(),
         };
-        let rows = log_rows(vec![hour(3, 2, "A1"), hour(3, 2, "B2"), hour(3, 3, "A1")]);
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].course_code.as_deref(), Some("A1"));
-        assert_eq!(rows[0].status, ABSENT);
+        let g = || FetchResult::Fresh(grid(&[(4, 1, "P")]));
+        let a = || FetchResult::Fresh(vec![absent(4, 1, "X")]);
+        assert!(matches!(
+            combine_sources(g(), FetchResult::failed(Error::SessionExpired)),
+            FetchResult::Failed {
+                error: Error::SessionExpired,
+                ..
+            }
+        ));
+        assert!(matches!(
+            combine_sources(
+                FetchResult::failed(layout()),
+                FetchResult::failed(Error::SessionExpired)
+            ),
+            FetchResult::Failed {
+                error: Error::SessionExpired,
+                ..
+            }
+        ));
+        assert!(matches!(
+            combine_sources(FetchResult::failed(layout()), FetchResult::failed(layout())),
+            FetchResult::Failed {
+                error: Error::LayoutChanged { .. },
+                ..
+            }
+        ));
+        assert_eq!(
+            combine_sources(FetchResult::Empty, FetchResult::Empty),
+            FetchResult::Empty
+        );
+        assert_eq!(
+            combine_sources(FetchResult::failed(layout()), FetchResult::Empty),
+            FetchResult::Empty
+        );
+        let FetchResult::Fresh(s) = combine_sources(FetchResult::failed(layout()), a()) else {
+            panic!("fallback to resource 25");
+        };
+        assert!(s.grid.is_none() && s.absences.is_some());
+        let FetchResult::Fresh(s) = combine_sources(g(), FetchResult::failed(layout())) else {
+            panic!("grid alone");
+        };
+        assert!(s.grid.is_some() && s.absences.is_none());
     }
 
     #[test]

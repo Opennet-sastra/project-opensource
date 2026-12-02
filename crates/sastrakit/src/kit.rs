@@ -26,14 +26,17 @@ const NET_OFFLINE: u8 = 2;
 /// against captures of both portals), so the same page modules parse them. Each page group adds
 /// its own block.
 pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
-    // ── attendance + hostel: resources 7, 25, 3 ──
+    // ── attendance + hostel: resources 7, 25, 3; hour-wise grid (same layout on both portals) ──
     Resource::AttendanceSummary,
     Resource::AttendanceMonthly,
     Resource::AttendanceLogs,
     Resource::Hostel,
+    // `HostelLogs` is not listed: `academy/HostelAttendance.jsp` is a 404 there (and has no
+    // GET-readable data on the student portal either).
     // ── end attendance + hostel ──
     // ── fees: resource 12 (same layout); dues via resource 20 on the parent portal, picked
-    //    by `client.kind()` in `fees::FeeDues` ──
+    //    by `client.kind()` in `fees::FeeDues`; receipts (resource 39) are student-only, so
+    //    `fees::PaymentReceipts` skips them there by `client.kind()` ──
     Resource::FeeDues,
     Resource::PaymentReceipts,
     // ── end fees ──

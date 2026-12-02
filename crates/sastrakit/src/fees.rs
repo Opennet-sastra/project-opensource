@@ -6,15 +6,18 @@
 //!   whole resource, so a failure never clears stored dues of the tabs that did load. On the
 //!   **parent** portal (no `Feedue*.jsp` pages) it reads resource 20, one table with an
 //!   `Institution` column.
-//! * [`PaymentReceipts`] reads the fee collections page (resource 12, both portals).
+//! * [`PaymentReceipts`] reads the fee collections page (resource 12, both portals) and, on the
+//!   student portal, the fee receipts page (resource 39), which has the real receipt numbers.
+//!   See [`merge_receipts`] for how the two are combined.
 //!
 //! Identity (see the opennet fees spec):
 //! * a demand's key is `<source>:<normalised title>:s<semester>:<ordinal>`. Never the amount
 //!   or the date. The student page also carries a portal due id, but the parent page does not,
 //!   so the id is **not** used: keys must be the same whichever portal served the sync, or a
 //!   fallback would look like "every fee cleared + every fee new".
-//! * the collections page has no receipt number, so a receipt's id is `c-` + a hash of
-//!   date + amount + institution + normalised particulars + semester + ordinal.
+//! * the collections page has no receipt number, so a collection row's id is `c-` + a hash of
+//!   date + amount + institution + normalised particulars + semester + ordinal. Where a row is
+//!   matched to a receipt of resource 39, the receipt (with its real number) replaces it.
 
 use crate::registry::PortalResource;
 use async_trait::async_trait;
@@ -23,12 +26,13 @@ use sastrakit_storage::{
     content_hash, ChangeSet, FeeDueRow, ReceiptRow, Resource, Store, StudentId,
 };
 use std::collections::HashMap;
-use swi_core::{FetchResult, PortalKind, Session};
+use swi_core::{Error as PortalError, FetchResult, PortalKind, Session};
 use swi_portal::{
     modules::{
         fee_collections::{self, FeeCollection},
         fee_due::{self, FeeDue, FeeDueTab, FeeInstitution},
         fee_due_resource::{self, ResourceFeeDue},
+        fee_receipts::{self, FeeReceipt},
     },
     PortalClient,
 };
@@ -120,12 +124,22 @@ impl PortalResource for FeeDues {
     }
 }
 
-/// Fee collections (payment history).
+/// The pages behind `payment_receipts`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct PaymentSources {
+    /// Resource 12 rows (one per fee head).
+    collections: Vec<FeeCollection>,
+    /// Resource 39 rows (one per receipt); `None` when not available (parent portal, or the
+    /// page failed).
+    receipts: Option<Vec<FeeReceipt>>,
+}
+
+/// Fee collections (payment history) + fee receipts.
 pub(crate) struct PaymentReceipts;
 
 #[async_trait]
 impl PortalResource for PaymentReceipts {
-    type Output = Vec<FeeCollection>;
+    type Output = PaymentSources;
     type Rows = Vec<ReceiptRow>;
 
     fn resource(&self) -> Resource {
@@ -137,11 +151,17 @@ impl PortalResource for PaymentReceipts {
         client: &PortalClient,
         session: &Session,
     ) -> swi_core::Result<FetchResult<Self::Output>> {
-        fee_collections::fetch(client, session).await
+        let collections = fee_collections::fetch(client, session).await?;
+        let receipts = if client.kind() == PortalKind::Parent {
+            None // resource 39 is "contact admin office" there
+        } else {
+            Some(fee_receipts::fetch(client, session).await?)
+        };
+        Ok(combine_payment_pages(collections, receipts))
     }
 
     fn to_rows(&self, output: Self::Output) -> Self::Rows {
-        receipt_rows(output)
+        merge_receipts(output)
     }
 
     fn write(
@@ -256,6 +276,209 @@ fn due_rows(demands: Vec<Demand>) -> Vec<FeeDueRow> {
             }
         })
         .collect()
+}
+
+/// Combine resource 12 and (student portal) resource 39:
+///
+/// * a failed collections page fails the resource, as before;
+/// * a session expiry on the receipts page fails it too (so the engine re-logs in);
+/// * any other receipts failure falls back to collections only (synthetic ids);
+/// * both empty → `Empty`.
+pub(crate) fn combine_payment_pages(
+    collections: FetchResult<Vec<FeeCollection>>,
+    receipts: Option<FetchResult<Vec<FeeReceipt>>>,
+) -> FetchResult<PaymentSources> {
+    let collections = match collections {
+        FetchResult::Fresh(v) => v,
+        FetchResult::Empty => Vec::new(),
+        FetchResult::Failed { error, .. } => return FetchResult::failed(error),
+    };
+    let receipts = match receipts {
+        Some(FetchResult::Fresh(v)) => Some(v),
+        Some(FetchResult::Empty) => Some(Vec::new()),
+        Some(FetchResult::Failed {
+            error: PortalError::SessionExpired,
+            ..
+        }) => return FetchResult::failed(PortalError::SessionExpired),
+        // Not requested (parent portal), or failed otherwise: collections only.
+        None | Some(FetchResult::Failed { .. }) => None,
+    };
+    if collections.is_empty() && receipts.as_ref().is_none_or(Vec::is_empty) {
+        return FetchResult::Empty;
+    }
+    FetchResult::Fresh(PaymentSources {
+        collections,
+        receipts,
+    })
+}
+
+/// Most collection rows tried as one receipt's fee heads (subsets are enumerated).
+const MAX_HEADS: usize = 16;
+
+/// Whitespace removed, case-folded: receipts sometimes run two heads together without a space.
+fn squash(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Rows for `payment_receipts`.
+///
+/// Without resource 39, one synthetic-id row per collection row ([`receipt_rows`]).
+///
+/// With it, one row per **receipt** (real `receipt_no`, its date, particulars and amount), plus
+/// synthetic rows for collection heads no receipt accounts for. A receipt is matched to the
+/// collection rows of the same date whose particulars occur in the receipt's particulars and
+/// whose amounts sum to the receipt amount (preferring a set whose particulars together are
+/// exactly as long as the receipt's; receipts with shorter particulars are matched first). A
+/// date's lone unmatched receipt takes all its remaining heads when the amounts agree. Heads
+/// left over on a date whose receipt total equals its collection total are covered by those
+/// receipts and dropped (no double counting); otherwise they are kept. A receipt's `source`
+/// and `semester` come from its heads when they agree; its `category` from its particulars.
+///
+/// This loses the per-head breakdown of multi-head receipts; the receipt is the unit the
+/// portal (and a bank statement) shows.
+pub(crate) fn merge_receipts(sources: PaymentSources) -> Vec<ReceiptRow> {
+    let Some(receipts) = sources.receipts else {
+        return receipt_rows(sources.collections);
+    };
+    let cols = sources.collections;
+    let col_date = |ci: usize| cols[ci].collected_on.as_ref().map(|d| d.value);
+    let receipt_date = |ri: usize| receipts[ri].date.as_ref().map(|d| d.value);
+    let mut used = vec![false; cols.len()];
+    let mut heads: Vec<Option<Vec<usize>>> = vec![None; receipts.len()];
+
+    let mut order: Vec<usize> = (0..receipts.len()).collect();
+    order.sort_by_key(|&ri| (squash(&receipts[ri].particulars).len(), ri));
+    for &ri in &order {
+        let Some(date) = receipt_date(ri) else {
+            continue;
+        };
+        let text = squash(&receipts[ri].particulars);
+        let candidates: Vec<usize> = (0..cols.len())
+            .filter(|&ci| !used[ci] && col_date(ci) == Some(date))
+            .filter(|&ci| text.contains(&squash(&cols[ci].particulars)))
+            .collect();
+        let amount = receipts[ri].amount_paise.value;
+        if let Some(set) = subset_for(&cols, &candidates, amount, text.len()) {
+            for &ci in &set {
+                used[ci] = true;
+            }
+            heads[ri] = Some(set);
+        }
+    }
+
+    // Per date: a lone unmatched receipt takes the rest; leftovers covered by equal totals go.
+    let mut dates: Vec<NaiveDate> = (0..receipts.len()).filter_map(receipt_date).collect();
+    dates.sort_unstable();
+    dates.dedup();
+    let mut dropped = vec![false; cols.len()];
+    for date in dates {
+        let rest: Vec<usize> = (0..cols.len())
+            .filter(|&ci| !used[ci] && col_date(ci) == Some(date))
+            .collect();
+        let open: Vec<usize> = (0..receipts.len())
+            .filter(|&ri| heads[ri].is_none() && receipt_date(ri) == Some(date))
+            .collect();
+        let rest_sum: i64 = rest.iter().map(|&ci| cols[ci].amount_paise.value).sum();
+        if let [ri] = open[..] {
+            if !rest.is_empty() && rest_sum == receipts[ri].amount_paise.value {
+                for &ci in &rest {
+                    used[ci] = true;
+                }
+                heads[ri] = Some(rest);
+                continue;
+            }
+        }
+        let receipt_total: i64 = (0..receipts.len())
+            .filter(|&ri| receipt_date(ri) == Some(date))
+            .map(|ri| receipts[ri].amount_paise.value)
+            .sum();
+        let col_total: i64 = (0..cols.len())
+            .filter(|&ci| col_date(ci) == Some(date))
+            .map(|ci| cols[ci].amount_paise.value)
+            .sum();
+        if receipt_total == col_total {
+            for ci in rest {
+                dropped[ci] = true;
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(receipts.len());
+    let mut numbers: HashMap<String, u32> = HashMap::new();
+    for (r, set) in receipts.iter().zip(&heads) {
+        let matched: Vec<&FeeCollection> = set.iter().flatten().map(|&ci| &cols[ci]).collect();
+        let source = unanimous(matched.iter().map(|c| institution_source(&c.institution)));
+        let semester = unanimous(matched.iter().map(|c| c.semester)).flatten();
+        let n = ordinal(&mut numbers, r.receipt_no.clone());
+        out.push(ReceiptRow {
+            receipt_no: if n == 0 {
+                r.receipt_no.clone()
+            } else {
+                format!("{}#{}", r.receipt_no, n + 1)
+            },
+            paid_on: r.date.as_ref().map(|d| d.value),
+            fee_type: Some(r.particulars.clone()),
+            mode: None,
+            amount_paise: r.amount_paise.value,
+            category: Some(category(&r.particulars, source.as_deref().unwrap_or("")).to_owned()),
+            source,
+            semester: semester.map(i64::from),
+        });
+    }
+    let leftovers: Vec<FeeCollection> = cols
+        .iter()
+        .enumerate()
+        .filter(|(ci, _)| !used[*ci] && !dropped[*ci])
+        .map(|(_, c)| c.clone())
+        .collect();
+    out.extend(receipt_rows(leftovers));
+    out
+}
+
+/// The single value of `items`, or `None` when empty or they differ.
+fn unanimous<T: PartialEq>(items: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut it = items.into_iter();
+    let first = it.next()?;
+    it.all(|x| x == first).then_some(first)
+}
+
+/// Indices (into `cols`) of a subset of `candidates` whose amounts sum to `amount`: the
+/// smallest such subset whose squashed particulars total `text_len` characters, else the
+/// smallest one with the right sum. `None` when there is none or too many candidates.
+fn subset_for(
+    cols: &[FeeCollection],
+    candidates: &[usize],
+    amount: i64,
+    text_len: usize,
+) -> Option<Vec<usize>> {
+    if candidates.is_empty() || candidates.len() > MAX_HEADS {
+        return None;
+    }
+    let mut masks: Vec<u32> = (1..(1u32 << candidates.len())).collect();
+    masks.sort_by_key(|m| (m.count_ones(), *m));
+    let mut fallback = None;
+    for m in masks {
+        let set: Vec<usize> = (0..candidates.len())
+            .filter(|b| m & (1 << b) != 0)
+            .map(|b| candidates[b])
+            .collect();
+        let sum: i64 = set.iter().map(|&ci| cols[ci].amount_paise.value).sum();
+        if sum != amount {
+            continue;
+        }
+        let len: usize = set
+            .iter()
+            .map(|&ci| squash(&cols[ci].particulars).len())
+            .sum();
+        if len == text_len {
+            return Some(set);
+        }
+        fallback.get_or_insert(set);
+    }
+    fallback
 }
 
 fn receipt_rows(rows: Vec<FeeCollection>) -> Vec<ReceiptRow> {
@@ -420,6 +643,152 @@ mod tests {
         assert_eq!(rows[1].source.as_deref(), Some("hostel"));
         assert_eq!(rows[1].category.as_deref(), Some("mess"));
         assert_eq!(rows[1].semester, Some(1));
+    }
+
+    fn on(day: u32, inst: &str, part: &str, paise: i64) -> FeeCollection {
+        FeeCollection {
+            collected_on: Some(Raw::new(
+                "x",
+                NaiveDate::from_ymd_opt(2030, 1, day).unwrap(),
+            )),
+            ..collection(inst, part, paise)
+        }
+    }
+
+    fn receipt(no: &str, day: u32, part: &str, paise: i64) -> FeeReceipt {
+        FeeReceipt {
+            receipt_no: no.into(),
+            date: Some(Raw::new(
+                "x",
+                NaiveDate::from_ymd_opt(2030, 1, day).unwrap(),
+            )),
+            particulars: part.into(),
+            amount_paise: Raw::new("x", paise),
+            print_kind: Some(1),
+        }
+    }
+
+    #[test]
+    fn receipts_replace_their_collection_rows() {
+        let collections = vec![
+            on(5, "STUDENTS HOME", "Mess Fee Jan/2030", 300),
+            on(5, "STUDENTS HOME", "Breakage Fine Jan/2030", 20),
+            on(5, "STUDENTS HOME", "Mess Fee Feb/2030", 300),
+            on(9, "SASTRA", "Tuition Fees", 1000),
+            on(9, "SASTRA", "Sports & Games", 50),
+            on(12, "SASTRA", "Examination Fees", 70),
+        ];
+        let receipts = vec![
+            // Two heads run together without a space.
+            receipt("9001", 5, "Breakage Fine Jan/2030Mess Fee Jan/2030", 320),
+            receipt("9002", 5, "Mess Fee Feb/2030", 300),
+            receipt("9003", 9, "Sports & Games Tuition Fees", 1050),
+        ];
+        let rows = merge_receipts(PaymentSources {
+            collections: collections.clone(),
+            receipts: Some(receipts),
+        });
+        let nos: Vec<_> = rows.iter().map(|r| r.receipt_no.as_str()).collect();
+        assert_eq!(&nos[..3], ["9001", "9002", "9003"]);
+        assert_eq!(rows.len(), 4, "exam fee has no receipt and stays synthetic");
+        assert!(rows[3].receipt_no.starts_with("c-"));
+        assert_eq!(rows[3].category.as_deref(), Some("exam"));
+        assert_eq!(rows[0].amount_paise, 320);
+        assert_eq!(rows[0].source.as_deref(), Some("hostel"));
+        assert_eq!(rows[0].category.as_deref(), Some("mess"));
+        assert_eq!(rows[0].semester, Some(1));
+        assert_eq!(rows[2].source.as_deref(), Some("sastra"));
+        assert_eq!(rows[2].category.as_deref(), Some("tuition"));
+        let total = |r: &[ReceiptRow]| r.iter().map(|x| x.amount_paise).sum::<i64>();
+        assert_eq!(
+            total(&rows),
+            collections
+                .iter()
+                .map(|c| c.amount_paise.value)
+                .sum::<i64>()
+        );
+        // Without receipts: the old synthetic rows, one per collection row.
+        let plain = merge_receipts(PaymentSources {
+            collections: collections.clone(),
+            receipts: None,
+        });
+        assert_eq!(plain, receipt_rows(collections));
+    }
+
+    #[test]
+    fn unmatched_heads_on_a_fully_receipted_date_are_not_double_counted() {
+        // The receipt's text does not name the heads, but the date's totals agree.
+        let collections = vec![
+            on(5, "SASTRA", "Head A", 100),
+            on(5, "SASTRA", "Head B", 50),
+        ];
+        let one = merge_receipts(PaymentSources {
+            collections: collections.clone(),
+            receipts: Some(vec![receipt("1", 5, "Something else", 150)]),
+        });
+        assert_eq!(one.len(), 1, "lone receipt takes the date's heads");
+        assert_eq!(one[0].source.as_deref(), Some("sastra"));
+        let two = merge_receipts(PaymentSources {
+            collections: collections.clone(),
+            receipts: Some(vec![
+                receipt("1", 5, "Something", 120),
+                receipt("2", 5, "Other", 30),
+            ]),
+        });
+        assert_eq!(two.len(), 2, "covered heads are dropped");
+        assert_eq!(two[0].source, None);
+        // Totals disagree: heads are kept.
+        let kept = merge_receipts(PaymentSources {
+            collections,
+            receipts: Some(vec![
+                receipt("1", 5, "Something", 10),
+                receipt("2", 5, "x", 1),
+            ]),
+        });
+        assert_eq!(kept.len(), 4);
+    }
+
+    #[test]
+    fn repeated_receipt_numbers_stay_unique() {
+        let rows = merge_receipts(PaymentSources {
+            collections: vec![],
+            receipts: Some(vec![receipt("7", 1, "A", 1), receipt("7", 2, "B", 2)]),
+        });
+        assert_eq!(rows[0].receipt_no, "7");
+        assert_eq!(rows[1].receipt_no, "7#2");
+    }
+
+    #[test]
+    fn combining_payment_pages() {
+        let layout = || Error::LayoutChanged {
+            page: "p".into(),
+            detail: "d".into(),
+        };
+        let c = || FetchResult::Fresh(vec![collection("SASTRA", "T", 1)]);
+        assert!(matches!(
+            combine_payment_pages(FetchResult::failed(layout()), None),
+            FetchResult::Failed { .. }
+        ));
+        assert!(matches!(
+            combine_payment_pages(c(), Some(FetchResult::failed(Error::SessionExpired))),
+            FetchResult::Failed {
+                error: Error::SessionExpired,
+                ..
+            }
+        ));
+        let FetchResult::Fresh(s) = combine_payment_pages(c(), Some(FetchResult::failed(layout())))
+        else {
+            panic!("fallback to collections");
+        };
+        assert!(s.receipts.is_none());
+        assert_eq!(
+            combine_payment_pages(FetchResult::Empty, Some(FetchResult::Empty)),
+            FetchResult::Empty
+        );
+        assert_eq!(
+            combine_payment_pages(FetchResult::Empty, None),
+            FetchResult::Empty
+        );
     }
 
     #[test]
