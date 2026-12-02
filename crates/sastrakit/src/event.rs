@@ -77,7 +77,9 @@ impl ErrorKind {
     pub fn of(error: &PortalError) -> Self {
         match error {
             PortalError::Network { .. } | PortalError::Timeout { .. } => Self::Network,
-            PortalError::PortalDown { .. } | PortalError::RateLimited { .. } => Self::PortalDown,
+            PortalError::PortalDown { .. }
+            | PortalError::CaptchaUnavailable
+            | PortalError::RateLimited { .. } => Self::PortalDown,
             PortalError::SessionExpired => Self::SessionExpired,
             PortalError::InvalidCredentials => Self::InvalidCredentials,
             PortalError::WrongCaptcha

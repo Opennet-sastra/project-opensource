@@ -391,6 +391,43 @@ mod tests {
         ));
     }
 
+    struct NoSolve;
+    #[async_trait]
+    impl swi_core::CaptchaSolver for NoSolve {
+        async fn solve(&self, _: &swi_core::CaptchaImage, _: u32) -> Result<String> {
+            Ok("x".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_captcha_body_is_captcha_unavailable() {
+        let mut responses = vec![ok(200, r#"<form id="frmLogin"></form>"#)];
+        responses.extend((0..4).map(|_| ok(200, "")));
+        let fake = Fake::new(responses);
+        let client = PortalClient::with_http(fake.clone(), fast());
+        let err = client
+            .login(&swi_core::Credentials::new("1", "p"), &NoSolve)
+            .await
+            .unwrap_err();
+        assert_eq!(err, Error::CaptchaUnavailable);
+        assert!(err.is_transient());
+        assert!(!err.to_string().contains("down"));
+    }
+
+    #[tokio::test]
+    async fn non_image_non_empty_captcha_stays_portal_down() {
+        let mut responses = vec![ok(200, r#"<form id="frmLogin"></form>"#)];
+        responses.extend((0..4).map(|_| ok(200, "<html>oops</html>")));
+        let fake = Fake::new(responses);
+        let client = PortalClient::with_http(fake.clone(), fast());
+        let err = client
+            .login(&swi_core::Credentials::new("1", "p"), &NoSolve)
+            .await
+            .unwrap_err();
+        assert_eq!(err, Error::PortalDown { status: None });
+        assert_eq!(err.to_string(), "portal is down or unavailable");
+    }
+
     #[tokio::test]
     async fn guarded_paths_are_refused_before_any_request() {
         let fake = Fake::new(vec![]);

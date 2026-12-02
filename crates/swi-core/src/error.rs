@@ -37,11 +37,14 @@ pub enum Error {
     #[error("wrong captcha")]
     WrongCaptcha,
     /// The portal answered with a server error or maintenance page.
-    #[error("portal is down or unavailable (status {status:?})")]
+    #[error("{}", portal_down_message(*.status))]
     PortalDown {
         /// HTTP status, when there was one.
         status: Option<u16>,
     },
+    /// The portal is up but did not serve a captcha image (e.g. an empty 200 response).
+    #[error("the portal isn't serving captcha images right now; try again later")]
+    CaptchaUnavailable,
     /// The page no longer has the structure the parser expects.
     #[error("page layout changed in {page}: {detail}")]
     LayoutChanged {
@@ -85,12 +88,22 @@ pub enum Error {
     Unsupported(String),
 }
 
+fn portal_down_message(status: Option<u16>) -> String {
+    match status {
+        Some(code) => format!("portal is down or unavailable (status {code})"),
+        None => "portal is down or unavailable".to_owned(),
+    }
+}
+
 impl Error {
     /// True for failures worth retrying on an idempotent request (never for login).
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Network { .. } | Self::Timeout { .. } | Self::PortalDown { .. }
+            Self::Network { .. }
+                | Self::Timeout { .. }
+                | Self::PortalDown { .. }
+                | Self::CaptchaUnavailable
         )
     }
 }
