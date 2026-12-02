@@ -134,13 +134,26 @@ impl HttpClient for FakePortal {
                 st.logouts += 1;
                 response(302, &[("location", BASE)], b"")
             }
-            (HttpMethod::Get, _) if !live => response(404, &[], b""),
+            (HttpMethod::Get | HttpMethod::Post, _) if !live => response(404, &[], b""),
             (HttpMethod::Get, "usermanager/home.jsp") => response(200, &[], b"<html>home</html>"),
             (HttpMethod::Get, p) => match st.pages.get(p) {
                 Some(body) => response(200, &[], body.as_bytes()),
                 None => response(404, &[], b"<h1>Not Found</h1>"),
             },
-            (HttpMethod::Post, _) => response(405, &[], b""),
+            // Read-only form POSTs are served from `pages` under "POST <path>", keyed with
+            // the form appended as `?k=v&...` so tests can check what was sent.
+            (HttpMethod::Post, p) => {
+                let query: Vec<String> = request
+                    .form
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect();
+                let key = format!("POST {p}?{}", query.join("&"));
+                match st.pages.get(&key) {
+                    Some(body) => response(200, &[], body.as_bytes()),
+                    None => response(405, &[], b""),
+                }
+            }
         })
     }
 }
@@ -687,4 +700,89 @@ async fn wrong_password_at_login_is_an_error_and_stores_nothing() {
 fn handle_is_send_sync_clone() {
     fn assert_traits<T: Send + Sync + Clone + 'static>() {}
     assert_traits::<Sastrakit>();
+}
+
+// ── fee-due tabs and hostel logs (built-in resources, synthetic pages) ─────
+
+fn fee_due_page(title: &str) -> String {
+    format!(
+        r#"<form id="frmFeeDue" name="frmFeeDue" method=post>
+        <table border="1"><TR><TD colspan='5'>FEE DUE</TD></TR>
+        <TR><TD>&nbsp;</TD><TD>Sem.</TD><TD>Fee Details</TD><TD>Due Date</TD><TD>Due Amount</TD></TR>
+        <TR><TD><input type=checkbox value='100,7,1'></TD><TD> 3</TD><TD> {title} </TD>
+            <TD>15-01-2031</TD><TD> 1,000.00</TD></TR>
+        <TR><TD colspan="4"><B>Total :</B></TD><TD><B> 1,000.00</B></TD></TR>
+        </TABLE></form>"#
+    )
+}
+
+fn due_keys(kit: &Sastrakit) -> Vec<String> {
+    let mut keys: Vec<String> = kit
+        .fees()
+        .unwrap()
+        .dues
+        .into_iter()
+        .map(|d| d.demand_key)
+        .collect();
+    keys.sort();
+    keys
+}
+
+#[tokio::test]
+async fn fee_tabs_fail_independently_and_hostel_logs_use_the_range() {
+    let dir = TempDir::new("fee-tabs");
+    let portal = FakePortal::new("pw");
+    portal.page("accounts/Feedue.jsp?arg=1", &fee_due_page("Tuition Fees"));
+    portal.page("accounts/Feedue.jsp?arg=2", &fee_due_page("Mess Fee"));
+    portal.page(
+        "POST academy/HostelAttendanceInner.jsp?iden=1&hdnFromDate=2030-07-01&hdnToDate=2030-12-31",
+        r#"<table id="tblInbox"><tr><th>Date</th><th>Log Time</th><th>Status</th></tr>
+        <tr><td>03-07-2030</td><td>21:05:10</td><td>IN</td></tr>
+        <tr><td>03-07-2030</td><td>21:05:40</td><td>IN</td></tr>
+        <tr><td>04-07-2030</td><td>07:00</td><td>OUT</td></tr></table>"#,
+    );
+    let mut cfg = config(&dir, portal.clone(), Registry::builtin());
+    cfg.hostel_log_range = sastrakit::HostelLogRange::Fixed {
+        from: sastrakit::NaiveDate::from_ymd_opt(2030, 7, 1).unwrap(),
+        to: sastrakit::NaiveDate::from_ymd_opt(2030, 12, 31).unwrap(),
+    };
+    let kit = Sastrakit::open(cfg, Arc::new(TestVault), Arc::new(TestSolver)).unwrap();
+    kit.login("123456789", "pw").await.unwrap();
+    let wanted = [
+        Resource::FeeDuesSastra,
+        Resource::FeeDuesHostel,
+        Resource::HostelLogs,
+    ];
+    let report = kit.sync(SyncOptions::only(wanted)).await.unwrap();
+    assert_eq!(report.updated, wanted);
+    assert_eq!(
+        due_keys(&kit),
+        ["hostel:mess fee:s3:0", "sastra:tuition fees:s3:0"]
+    );
+    // Two entries in the same minute are stored once.
+    assert_eq!(kit.hostel_logs().unwrap().len(), 2);
+
+    // The hostel tab breaks: only it fails, and its stored dues are kept.
+    portal.page("accounts/Feedue.jsp?arg=2", "<div>maintenance</div>");
+    portal.page("accounts/Feedue.jsp?arg=1", &fee_due_page("Exam Fee"));
+    let report = kit
+        .sync(SyncOptions::only([
+            Resource::FeeDuesSastra,
+            Resource::FeeDuesHostel,
+        ]))
+        .await
+        .unwrap();
+    assert_eq!(report.updated, [Resource::FeeDuesSastra]);
+    assert_eq!(
+        report.failed,
+        [(Resource::FeeDuesHostel, ErrorKind::LayoutChanged)]
+    );
+    assert_eq!(
+        due_keys(&kit),
+        ["hostel:mess fee:s3:0", "sastra:exam fee:s3:0"]
+    );
+    let status = kit.sync_status().unwrap();
+    let of = |r| status.iter().find(|s| s.resource == r).unwrap().freshness;
+    assert_eq!(of(Resource::FeeDuesSastra), Freshness::Fresh);
+    assert_eq!(of(Resource::FeeDuesHostel), Freshness::Failed);
 }

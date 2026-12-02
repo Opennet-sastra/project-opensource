@@ -9,19 +9,28 @@
 //!   source (absences only, status [`ABSENT`]) when the grid fails. See [`merge_logs`].
 //! * [`Hostel`] reads resource 3. A row also marks the student as a hosteler; an empty page
 //!   clears the allocation but leaves the residence alone (no page states "day scholar").
+//! * [`HostelLogs`] reads the hostel check-in/out log through the hostel attendance page's
+//!   read-only date-filter POST (student portal only), for [`HostelLogRange`] (default: the
+//!   current semester, IST). It replaces the stored logs **within that range only**, so earlier
+//!   semesters stay. Times are stored to the minute (the schema's `HH:MM`); entries of the same
+//!   date and minute keep the first one, and entries outside the range are dropped.
 
 use crate::registry::PortalResource;
 use async_trait::async_trait;
+use chrono::{NaiveDate, Timelike};
 use sastrakit_storage::{
-    AttendanceLogRow, AttendanceMonthlyRow, AttendanceSummaryRow, ChangeSet, HostelRow, Residence,
-    Resource, Store, StudentId, StudentRecord,
+    AttendanceLogRow, AttendanceMonthlyRow, AttendanceSummaryRow, ChangeSet, HostelLogRow,
+    HostelRow, Residence, Resource, Store, StudentId, StudentRecord,
 };
+use serde::Serialize;
+use std::collections::HashSet;
 use swi_core::{Error as PortalError, FetchResult, Session};
 use swi_portal::{
     modules::{
         absent_hours::{self, AbsentHour},
         attendance::{self, AttendanceReport},
         hostel::{self, HostelAllocation},
+        hostel_attendance::{self, HostelLogEntry},
         hour_wise::{self, HourWiseReport},
     },
     PortalClient,
@@ -321,6 +330,124 @@ impl PortalResource for Hostel {
     }
 }
 
+/// Which dates [`HostelLogs`] asks the portal for, set with
+/// [`KitConfig::hostel_log_range`](crate::KitConfig::hostel_log_range).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostelLogRange {
+    /// The semester containing today (IST): 1 January – 30 June or 1 July – 31 December.
+    #[default]
+    CurrentSemester,
+    /// A fixed range (inclusive). `from` after `to` fails the resource as a configuration
+    /// error.
+    Fixed {
+        /// First day.
+        from: NaiveDate,
+        /// Last day.
+        to: NaiveDate,
+    },
+}
+
+impl HostelLogRange {
+    /// The concrete range on `today` (IST).
+    pub fn resolve(self, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+        match self {
+            Self::CurrentSemester => hostel_attendance::semester_range(today),
+            Self::Fixed { from, to } => (from, to),
+        }
+    }
+}
+
+/// The log entries of one requested range.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LogPage {
+    from: NaiveDate,
+    to: NaiveDate,
+    entries: Vec<HostelLogEntry>,
+}
+
+/// Rows for one range. `range` is always set by [`HostelLogs`]; `Default` (no range) is only
+/// what the registry would store for an `Empty` page, which this resource never returns.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct LogRows {
+    range: Option<(NaiveDate, NaiveDate)>,
+    rows: Vec<HostelLogRow>,
+}
+
+/// Hostel check-in/out log (`academy/HostelAttendanceInner.jsp`, student portal) →
+/// `hostel_logs`, replaced within the requested range.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct HostelLogs {
+    pub(crate) range: HostelLogRange,
+}
+
+#[async_trait]
+impl PortalResource for HostelLogs {
+    type Output = LogPage;
+    type Rows = LogRows;
+
+    fn resource(&self) -> Resource {
+        Resource::HostelLogs
+    }
+
+    async fn fetch(
+        &self,
+        client: &PortalClient,
+        session: &Session,
+    ) -> swi_core::Result<FetchResult<LogPage>> {
+        let (from, to) = self.range.resolve(hostel_attendance::today_ist());
+        let page = |entries| LogPage { from, to, entries };
+        Ok(match client.hostel_attendance(session, from, to).await? {
+            FetchResult::Fresh(entries) => FetchResult::Fresh(page(entries)),
+            // Keep the range: an empty range still clears what was stored for it.
+            FetchResult::Empty => FetchResult::Fresh(page(Vec::new())),
+            FetchResult::Failed { error, .. } => FetchResult::failed(error),
+        })
+    }
+
+    fn to_rows(&self, page: LogPage) -> LogRows {
+        hostel_log_rows(page)
+    }
+
+    fn write(
+        &self,
+        store: &Store,
+        student: StudentId,
+        rows: &LogRows,
+        content_hash: &str,
+    ) -> sastrakit_storage::Result<ChangeSet> {
+        match rows.range {
+            Some((from, to)) => {
+                store.replace_hostel_logs_in_range(student, from, to, &rows.rows, content_hash)
+            }
+            None => store.replace_hostel_logs(student, &rows.rows, content_hash),
+        }
+    }
+}
+
+/// Entries → rows: time to the minute, the first entry of a (date, minute) kept, entries
+/// outside the range dropped.
+fn hostel_log_rows(page: LogPage) -> LogRows {
+    let mut seen = HashSet::new();
+    let rows = page
+        .entries
+        .into_iter()
+        .filter(|e| (page.from..=page.to).contains(&e.date.value))
+        .map(|e| HostelLogRow {
+            log_date: e.date.value,
+            log_time: e
+                .time
+                .and_then(|t| t.value.with_second(0))
+                .and_then(|t| t.with_nanosecond(0)),
+            direction: e.status,
+        })
+        .filter(|r| seen.insert((r.log_date, r.log_time)))
+        .collect();
+    LogRows {
+        range: Some((page.from, page.to)),
+        rows,
+    }
+}
+
 /// The current allocation: the latest by date (the last row when dates are missing).
 fn hostel_row(page: Vec<HostelAllocation>) -> Option<HostelRow> {
     page.into_iter()
@@ -553,5 +680,44 @@ mod tests {
             Some(Residence::Hosteler),
             "empty page keeps residence"
         );
+    }
+
+    #[test]
+    fn hostel_log_range_and_rows() {
+        assert_eq!(
+            HostelLogRange::CurrentSemester.resolve(d(2026, 12, 2)),
+            (d(2026, 7, 1), d(2026, 12, 31))
+        );
+        assert_eq!(
+            HostelLogRange::Fixed {
+                from: d(2026, 1, 5),
+                to: d(2026, 1, 9)
+            }
+            .resolve(d(2030, 1, 1)),
+            (d(2026, 1, 5), d(2026, 1, 9))
+        );
+        let entry = |day: u32, time: &str, status: &str| HostelLogEntry {
+            date: Raw::new("x", d(2026, 7, day)),
+            time: swi_portal::parse::parse_time(time).map(|t| Raw::new(time, t)),
+            status: status.into(),
+        };
+        let rows = hostel_log_rows(LogPage {
+            from: d(2026, 7, 2),
+            to: d(2026, 7, 3),
+            entries: vec![
+                entry(1, "21:00", "IN"),
+                entry(2, "21:00:59", "IN"),
+                entry(2, "21:00:05", "OUT"),
+                entry(3, "", "Absent"),
+            ],
+        });
+        assert_eq!(rows.range, Some((d(2026, 7, 2), d(2026, 7, 3))));
+        assert_eq!(rows.rows.len(), 2);
+        assert_eq!(
+            rows.rows[0].log_time,
+            chrono::NaiveTime::from_hms_opt(21, 0, 0)
+        );
+        assert_eq!(rows.rows[0].direction, "IN");
+        assert_eq!(rows.rows[1].log_time, None);
     }
 }

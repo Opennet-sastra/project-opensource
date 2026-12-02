@@ -55,6 +55,7 @@ mod reads;
 pub mod registry;
 mod sync;
 
+pub use attendance::HostelLogRange;
 pub use error::{Error, Result};
 pub use event::{ErrorKind, Event, SyncReport};
 pub use kit::{KitConfig, Sastrakit, DB_FILE, DEFAULT_PARENT_RESOURCES};

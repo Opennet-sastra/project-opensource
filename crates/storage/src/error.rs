@@ -23,6 +23,11 @@ pub enum Error {
     #[error("duplicate key {key:?} in {resource} input")]
     DuplicateKey { resource: &'static str, key: String },
 
+    /// An input row lies outside the slice a scoped write replaces (a fee due of another
+    /// `source`, a hostel log outside the date range): a caller bug.
+    #[error("row {key:?} is outside the scope of the {resource} write")]
+    OutOfScope { resource: &'static str, key: String },
+
     /// The student id does not exist (e.g. after `wipe`).
     #[error("unknown student id {0}")]
     UnknownStudent(i64),

@@ -1,11 +1,14 @@
 //! Fee resources (roadmap phases 13, 14): dues → `fee_dues`, collections → `payment_receipts`.
 //!
-//! * [`FeeDues`] on the **student** portal reads the dues index (`accounts/FeedueIndex.jsp`),
-//!   then the due page of every institution tab it lists (`accounts/Feedue.jsp?arg=N`: SASTRA,
-//!   Hostel, SRC, Chennai Campus), and merges them into one row set. Any failed tab fails the
-//!   whole resource, so a failure never clears stored dues of the tabs that did load. On the
-//!   **parent** portal (no `Feedue*.jsp` pages) it reads resource 20, one table with an
-//!   `Institution` column.
+//! * [`FeeDuesTab`]: one resource per synced institution tab, `FeeDuesSastra` (`arg=1`) and
+//!   `FeeDuesHostel` (`arg=2`). On the **student** portal each reads only its own
+//!   `accounts/Feedue.jsp?arg=N` (the index page is not needed). On the **parent** portal (no
+//!   `Feedue*.jsp` pages) each reads resource 20, one table with an `Institution` column, and
+//!   keeps only its own institution's rows (`SASTRA`; `STUDENTS HOME` / `HOSTEL`). Each tab
+//!   fails on its own (its stored dues are kept, the other tab still updates) and writes only
+//!   its own `fee_dues.source` rows. The SRC (`arg=4`) and Chennai Campus (`arg=7`) tabs belong
+//!   to other campuses and are not synced (owner decision); rows of any other institution are
+//!   ignored.
 //! * [`PaymentReceipts`] reads the fee collections page (resource 12, both portals) and, on the
 //!   student portal, the fee receipts page (resource 39), which has the real receipt numbers.
 //!   See [`merge_receipts`] for how the two are combined.
@@ -30,7 +33,7 @@ use swi_core::{Error as PortalError, FetchResult, PortalKind, Session};
 use swi_portal::{
     modules::{
         fee_collections::{self, FeeCollection},
-        fee_due::{self, FeeDue, FeeDueTab, FeeInstitution},
+        fee_due::{self, FeeDue, FeeInstitution},
         fee_due_resource::{self, ResourceFeeDue},
         fee_receipts::{self, FeeReceipt},
     },
@@ -53,9 +56,9 @@ pub(crate) struct Demand {
 }
 
 impl Demand {
-    fn from_tab(tab: &FeeDueTab, due: FeeDue) -> Self {
+    fn from_due(institution: FeeInstitution, due: FeeDue) -> Self {
         Self {
-            source: tab_source(tab),
+            source: institution.as_str().to_owned(),
             title: due.fee_details,
             semester: due.semester,
             amount_paise: due.amount_paise.value,
@@ -74,16 +77,28 @@ impl Demand {
     }
 }
 
-/// Fee dues from every institution tab (student) or resource 20 (parent).
-pub(crate) struct FeeDues;
+/// Fee dues of one institution tab: its own `Feedue.jsp?arg=N` (student) or its rows of
+/// resource 20 (parent).
+pub(crate) struct FeeDuesTab(pub(crate) FeeInstitution);
+
+impl FeeDuesTab {
+    /// The synced tabs: SASTRA and Hostel. SRC (`arg=4`) and Chennai Campus (`arg=7`) belong to
+    /// other campuses and are left out by owner decision (their pages stay parser-only).
+    pub(crate) fn all() -> impl Iterator<Item = FeeDuesTab> {
+        [FeeInstitution::Sastra, FeeInstitution::Hostel]
+            .into_iter()
+            .map(FeeDuesTab)
+    }
+}
 
 #[async_trait]
-impl PortalResource for FeeDues {
+impl PortalResource for FeeDuesTab {
     type Output = Vec<Demand>;
     type Rows = Vec<FeeDueRow>;
 
     fn resource(&self) -> Resource {
-        Resource::FeeDues
+        Resource::fee_dues_for_source(self.0.as_str())
+            .expect("every known institution has a fee-due resource")
     }
 
     async fn fetch(
@@ -91,22 +106,22 @@ impl PortalResource for FeeDues {
         client: &PortalClient,
         session: &Session,
     ) -> swi_core::Result<FetchResult<Self::Output>> {
+        let institution = self.0;
         if client.kind() == PortalKind::Parent {
-            return Ok(fee_due_resource::fetch(client, session)
-                .await?
-                .map(|rows| rows.into_iter().map(Demand::from_resource).collect()));
+            let page = fee_due_resource::fetch(client, session).await?;
+            return Ok(match page {
+                FetchResult::Fresh(rows) => parent_rows(institution, rows),
+                FetchResult::Empty => FetchResult::Empty,
+                FetchResult::Failed { error, .. } => FetchResult::failed(error),
+            });
         }
-        let tabs = match fee_due::fetch_index(client, session).await? {
-            FetchResult::Fresh(tabs) => tabs,
-            FetchResult::Empty => return Ok(FetchResult::Empty),
-            FetchResult::Failed { error, .. } => return Ok(FetchResult::failed(error)),
-        };
-        let mut pages = Vec::with_capacity(tabs.len());
-        for tab in tabs {
-            let result = fee_due::fetch(client, session, &tab).await?;
-            pages.push((tab, result));
-        }
-        Ok(merge_tabs(pages))
+        Ok(fee_due::fetch_institution(client, session, institution)
+            .await?
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|d| Demand::from_due(institution, d))
+                    .collect()
+            }))
     }
 
     fn to_rows(&self, output: Self::Output) -> Self::Rows {
@@ -120,7 +135,21 @@ impl PortalResource for FeeDues {
         rows: &Self::Rows,
         content_hash: &str,
     ) -> sastrakit_storage::Result<ChangeSet> {
-        store.replace_fee_dues(student, rows, content_hash)
+        store.replace_fee_dues(student, self.resource(), rows, content_hash)
+    }
+}
+
+/// The resource-20 rows of `institution` (none of them is `Empty`).
+fn parent_rows(institution: FeeInstitution, rows: Vec<ResourceFeeDue>) -> FetchResult<Vec<Demand>> {
+    let mine: Vec<Demand> = rows
+        .into_iter()
+        .map(Demand::from_resource)
+        .filter(|d| d.source == institution.as_str())
+        .collect();
+    if mine.is_empty() {
+        FetchResult::Empty
+    } else {
+        FetchResult::Fresh(mine)
     }
 }
 
@@ -173,31 +202,6 @@ impl PortalResource for PaymentReceipts {
     ) -> sastrakit_storage::Result<ChangeSet> {
         store.replace_payment_receipts(student, rows, content_hash)
     }
-}
-
-/// Combine per-tab results: the first failure wins; all-empty is `Empty`.
-fn merge_tabs(pages: Vec<(FeeDueTab, FetchResult<Vec<FeeDue>>)>) -> FetchResult<Vec<Demand>> {
-    let mut out = Vec::new();
-    for (tab, result) in pages {
-        match result {
-            FetchResult::Fresh(rows) => {
-                out.extend(rows.into_iter().map(|d| Demand::from_tab(&tab, d)));
-            }
-            FetchResult::Empty => {}
-            FetchResult::Failed { error, .. } => return FetchResult::failed(error),
-        }
-    }
-    if out.is_empty() {
-        FetchResult::Empty
-    } else {
-        FetchResult::Fresh(out)
-    }
-}
-
-/// `source` of a tab: the institution name, or `arg_<N>` for a tab this crate does not know.
-fn tab_source(tab: &FeeDueTab) -> String {
-    tab.institution
-        .map_or_else(|| format!("arg_{}", tab.arg), |i| i.as_str().to_owned())
 }
 
 /// `source` of a collections row from its `Institution` text.
@@ -516,12 +520,8 @@ mod tests {
     use chrono::NaiveDate;
     use swi_core::{Error, Raw};
 
-    fn tab(arg: u32) -> FeeDueTab {
-        FeeDueTab {
-            arg,
-            label: format!("Tab {arg}"),
-            institution: FeeInstitution::from_arg(arg),
-        }
+    fn tab(arg: u32) -> FeeInstitution {
+        FeeInstitution::from_arg(arg).unwrap()
     }
 
     fn due(id: Option<&str>, title: &str, paise: i64) -> FeeDue {
@@ -551,15 +551,20 @@ mod tests {
         }
     }
 
-    fn student(pages: Vec<(FeeDueTab, Vec<FeeDue>)>) -> Vec<Demand> {
-        match merge_tabs(
-            pages
-                .into_iter()
-                .map(|(t, d)| (t, FetchResult::Fresh(d)))
-                .collect(),
-        ) {
-            FetchResult::Fresh(d) => d,
-            other => panic!("unexpected {other:?}"),
+    fn student(pages: Vec<(FeeInstitution, Vec<FeeDue>)>) -> Vec<Demand> {
+        pages
+            .into_iter()
+            .flat_map(|(t, d)| d.into_iter().map(move |d| Demand::from_due(t, d)))
+            .collect()
+    }
+
+    fn resource_due(inst: &str, title: &str) -> ResourceFeeDue {
+        ResourceFeeDue {
+            semester: Some(2),
+            institution: inst.into(),
+            particulars: title.into(),
+            amount_paise: Raw::new("x", 1),
+            due_date: None,
         }
     }
 
@@ -585,7 +590,7 @@ mod tests {
                     due(None, "Lodging", 7),
                 ],
             ),
-            (tab(9), vec![due(None, "Bus", 8)]),
+            (tab(7), vec![due(None, "Bus", 8)]),
         ]));
         assert_eq!(rows[0].demand_key, "sastra:tuition fees:s2:0");
         assert_eq!(rows[0].source.as_deref(), Some("sastra"));
@@ -600,7 +605,7 @@ mod tests {
         assert_eq!(rows[2].demand_key, "hostel:mess fee:s2:1");
         assert_eq!(rows[1].category.as_deref(), Some("mess"));
         assert_eq!(rows[3].category.as_deref(), Some("hostel"));
-        assert_eq!(rows[4].source.as_deref(), Some("arg_9"));
+        assert_eq!(rows[4].source.as_deref(), Some("chennai_campus"));
         assert_eq!(rows[4].category.as_deref(), Some("other"));
         // A revised amount keeps the key.
         let again = due_rows(student(vec![(
@@ -792,21 +797,44 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_tab_fails_the_merge() {
-        let ok = (tab(1), FetchResult::Fresh(vec![due(Some("1"), "T", 1)]));
-        let empty = (tab(2), FetchResult::Empty);
-        assert!(matches!(
-            merge_tabs(vec![ok.clone(), empty.clone()]),
-            FetchResult::Fresh(v) if v.len() == 1
-        ));
-        assert_eq!(merge_tabs(vec![empty.clone()]), FetchResult::Empty);
-        let failed = (tab(4), FetchResult::failed(Error::SessionExpired));
-        assert!(matches!(
-            merge_tabs(vec![ok, empty, failed]),
-            FetchResult::Failed {
-                error: Error::SessionExpired,
-                ..
-            }
-        ));
+    fn each_tab_is_its_own_resource() {
+        let resources: Vec<Resource> = FeeDuesTab::all().map(|t| t.resource()).collect();
+        assert_eq!(resources, Resource::FEE_DUES);
+        for t in FeeDuesTab::all() {
+            assert_eq!(t.resource().fee_due_source(), Some(t.0.as_str()));
+        }
+    }
+
+    #[test]
+    fn parent_rows_keep_only_their_institution() {
+        let page = || {
+            vec![
+                resource_due("SASTRA", "Tuition Fees"),
+                resource_due("STUDENTS HOME", "Mess Fee"),
+                resource_due("SASTRA", "Exam Fee"),
+                resource_due("Some New Campus", "Bus"),
+            ]
+        };
+        let FetchResult::Fresh(sastra) = parent_rows(tab(1), page()) else {
+            panic!("expected Fresh");
+        };
+        assert_eq!(sastra.len(), 2);
+        assert!(sastra.iter().all(|d| d.source == "sastra"));
+        let FetchResult::Fresh(hostel) = parent_rows(tab(2), page()) else {
+            panic!("expected Fresh");
+        };
+        assert_eq!(hostel.len(), 1);
+        // No rows of this institution: an empty tab, not a failure.
+        assert_eq!(
+            parent_rows(tab(2), vec![resource_due("SASTRA", "Tuition Fees")]),
+            FetchResult::Empty
+        );
+        // Only SASTRA and Hostel are synced.
+        let synced: Vec<FeeInstitution> = FeeDuesTab::all().map(|t| t.0).collect();
+        assert_eq!(synced, [FeeInstitution::Sastra, FeeInstitution::Hostel]);
+        // The rows map to keys that the student tab would also produce.
+        let rows = due_rows(sastra);
+        assert_eq!(rows[0].demand_key, "sastra:tuition fees:s2:0");
+        assert!(rows.iter().all(|r| r.source.as_deref() == Some("sastra")));
     }
 }

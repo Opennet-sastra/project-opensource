@@ -213,6 +213,7 @@ fn removed_fee_and_new_due_are_recorded() {
     let (store, s) = setup();
     let due = |key: &str, amount: i64, date: Option<NaiveDate>| FeeDueRow {
         demand_key: key.into(),
+        source: Some("sastra".into()),
         fee_type: format!("Fee {key}"),
         amount_paise: amount,
         due_date: date,
@@ -221,11 +222,11 @@ fn removed_fee_and_new_due_are_recorded() {
     };
     let v1 = vec![due("tuition", 100_000, Some(d(2026, 12, 15)))];
     store
-        .replace_fee_dues(s, &v1, &content_hash(&v1).unwrap())
+        .replace_fee_dues(s, Resource::FeeDuesSastra, &v1, &content_hash(&v1).unwrap())
         .unwrap();
     let v2 = vec![due("hostel", 50_050, None)];
     let set = store
-        .replace_fee_dues(s, &v2, &content_hash(&v2).unwrap())
+        .replace_fee_dues(s, Resource::FeeDuesSastra, &v2, &content_hash(&v2).unwrap())
         .unwrap();
     assert_eq!(set.inserted, vec!["hostel".to_owned()]);
     assert_eq!(set.removed, vec!["tuition".to_owned()]);
@@ -251,7 +252,12 @@ fn fee_columns_from_0005_round_trip() {
         ..Default::default()
     }];
     store
-        .replace_fee_dues(s, &dues, &content_hash(&dues).unwrap())
+        .replace_fee_dues(
+            s,
+            Resource::FeeDuesSastra,
+            &dues,
+            &content_hash(&dues).unwrap(),
+        )
         .unwrap();
     let receipts = vec![ReceiptRow {
         receipt_no: "c-1".into(),
@@ -274,6 +280,114 @@ fn fee_columns_from_0005_round_trip() {
         .replace_payment_receipts(s, &receipts, &content_hash(&receipts).unwrap())
         .unwrap();
     assert!(set.inserted.is_empty() && set.removed.is_empty());
+}
+
+#[test]
+fn fee_dues_are_replaced_per_source() {
+    let (store, s) = setup();
+    let due = |source: &str, key: &str| FeeDueRow {
+        demand_key: format!("{source}:{key}"),
+        source: Some(source.into()),
+        fee_type: key.into(),
+        amount_paise: 100,
+        ..Default::default()
+    };
+    let sastra = vec![due("sastra", "tuition"), due("sastra", "exam")];
+    let hostel = vec![due("hostel", "mess")];
+    let write = |r: Resource, rows: &[FeeDueRow]| {
+        store
+            .replace_fee_dues(s, r, rows, &content_hash(&rows).unwrap())
+            .unwrap()
+    };
+    write(Resource::FeeDuesSastra, &sastra);
+    write(Resource::FeeDuesHostel, &hostel);
+    assert_eq!(store.fees(s).unwrap().dues.len(), 3);
+    // An empty hostel tab clears only the hostel dues.
+    let set = write(Resource::FeeDuesHostel, &[]);
+    assert_eq!(set.removed, vec!["hostel:mess".to_owned()]);
+    let keys: Vec<String> = store
+        .fees(s)
+        .unwrap()
+        .dues
+        .into_iter()
+        .map(|d| d.demand_key)
+        .collect();
+    assert_eq!(keys, ["sastra:tuition", "sastra:exam"]);
+    // A sastra re-sync diffs against sastra rows only (no "removed" for other sources).
+    write(Resource::FeeDuesHostel, &hostel);
+    let set = write(Resource::FeeDuesSastra, &sastra[..1]);
+    assert_eq!(set.removed, vec!["sastra:exam".to_owned()]);
+    assert_eq!(set.inserted, Vec::<String>::new());
+    // Each source has its own sync_state row.
+    let status = store.sync_status(s).unwrap();
+    for r in [Resource::FeeDuesSastra, Resource::FeeDuesHostel] {
+        assert!(status
+            .iter()
+            .any(|x| x.resource == r && x.last_success_at.is_some()));
+    }
+    // A row of another source is refused (it would never be cleared by its own tab).
+    let err = store
+        .replace_fee_dues(s, Resource::FeeDuesSastra, &hostel, "x")
+        .unwrap_err();
+    assert!(matches!(err, Error::OutOfScope { .. }));
+    assert_eq!(store.fees(s).unwrap().dues.len(), 2);
+}
+
+#[test]
+fn fee_due_resources_map_to_sources() {
+    for r in Resource::FEE_DUES {
+        let source = r.fee_due_source().unwrap();
+        assert_eq!(Resource::fee_dues_for_source(source), Some(r));
+        assert!(r.emits_changes());
+    }
+    assert_eq!(Resource::Grades.fee_due_source(), None);
+    assert_eq!(Resource::fee_dues_for_source("arg_9"), None);
+    // SRC / Chennai Campus are other campuses: not synced.
+    assert_eq!(Resource::fee_dues_for_source("src"), None);
+    assert_eq!(Resource::fee_dues_for_source("chennai_campus"), None);
+}
+
+#[test]
+fn hostel_logs_are_replaced_within_the_range() {
+    let (store, s) = setup();
+    let log = |m: u32, day: u32, dir: &str| HostelLogRow {
+        log_date: d(2026, m, day),
+        log_time: NaiveTime::from_hms_opt(21, 0, 0),
+        direction: dir.into(),
+    };
+    let first_half = vec![log(1, 10, "In"), log(6, 30, "Out")];
+    store
+        .replace_hostel_logs_in_range(
+            s,
+            d(2026, 1, 1),
+            d(2026, 6, 30),
+            &first_half,
+            &content_hash(&first_half).unwrap(),
+        )
+        .unwrap();
+    let second_half = vec![log(7, 1, "In")];
+    store
+        .replace_hostel_logs_in_range(
+            s,
+            d(2026, 7, 1),
+            d(2026, 12, 31),
+            &second_half,
+            &content_hash(&second_half).unwrap(),
+        )
+        .unwrap();
+    assert_eq!(store.hostel_logs(s).unwrap().len(), 3);
+    // Re-fetching the second half with no rows keeps the first half.
+    let set = store
+        .replace_hostel_logs_in_range(s, d(2026, 7, 1), d(2026, 12, 31), &[], "empty")
+        .unwrap();
+    assert_eq!(set.removed.len(), 1);
+    assert_eq!(store.hostel_logs(s).unwrap().len(), 2);
+    // Rows outside the range are refused.
+    let err = store
+        .replace_hostel_logs_in_range(s, d(2026, 7, 1), d(2026, 12, 31), &first_half, "y")
+        .unwrap_err();
+    assert!(matches!(err, Error::OutOfScope { .. }));
+    assert_eq!(store.hostel_logs(s).unwrap().len(), 2);
 }
 
 #[test]
@@ -471,16 +585,21 @@ fn populate_everything(store: &Store, s: StudentId) {
     store.replace_hostel_logs(s, &hlogs, &h(&hlogs)).unwrap();
     let dues = vec![FeeDueRow {
         demand_key: "k".into(),
+        source: Some("sastra".into()),
         fee_type: "Tuition".into(),
         amount_paise: 1,
         ..Default::default()
     }];
-    store.replace_fee_dues(s, &dues, &h(&dues)).unwrap();
+    store
+        .replace_fee_dues(s, Resource::FeeDuesSastra, &dues, &h(&dues))
+        .unwrap();
     let dues2 = vec![FeeDueRow {
         amount_paise: 2,
         ..dues[0].clone()
     }];
-    store.replace_fee_dues(s, &dues2, &h(&dues2)).unwrap();
+    store
+        .replace_fee_dues(s, Resource::FeeDuesSastra, &dues2, &h(&dues2))
+        .unwrap();
     let rec = vec![ReceiptRow {
         receipt_no: "R1".into(),
         amount_paise: 1,

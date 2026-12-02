@@ -1,4 +1,4 @@
-use crate::{registry::Registry, Error, Event, Result};
+use crate::{attendance::HostelLogRange, registry::Registry, Error, Event, Result};
 use sastrakit_storage::{CredentialKind, Resource, Store, StudentId, StudentRecord, Vault};
 use std::{
     collections::HashMap,
@@ -31,13 +31,15 @@ pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
     Resource::AttendanceMonthly,
     Resource::AttendanceLogs,
     Resource::Hostel,
-    // `HostelLogs` is not listed: `academy/HostelAttendance.jsp` is a 404 there (and has no
-    // GET-readable data on the student portal either).
+    // `HostelLogs` is not listed: the hostel attendance pages exist on the student portal only
+    // (`academy/HostelAttendance.jsp` is a 404 on the parent portal).
     // ── end attendance + hostel ──
-    // ── fees: resource 12 (same layout); dues via resource 20 on the parent portal, picked
-    //    by `client.kind()` in `fees::FeeDues`; receipts (resource 39) are student-only, so
-    //    `fees::PaymentReceipts` skips them there by `client.kind()` ──
-    Resource::FeeDues,
+    // ── fees: resource 12 (same layout); dues via resource 20 on the parent portal (each
+    //    `fees::FeeDuesTab` keeps its own institution's rows, picked by `client.kind()`);
+    //    receipts (resource 39) are student-only, so `fees::PaymentReceipts` skips them there
+    //    by `client.kind()` ──
+    Resource::FeeDuesSastra,
+    Resource::FeeDuesHostel,
     Resource::PaymentReceipts,
     // ── end fees ──
     // ── academics: home, resources 4, 22, 23, 28, 29, timetable ──
@@ -74,6 +76,10 @@ pub struct KitConfig {
     /// so 1 would turn every OCR miss into a "Log out" prompt; each attempt may count toward an
     /// account lockout (rule unknown), hence a small default of 3.
     pub relogin_attempts: u32,
+    /// Dates the built-in [`Resource::HostelLogs`] sync asks for. Default: the current
+    /// semester (IST). Applied at [`Sastrakit::open`] to the built-in entry of `registry` (a
+    /// custom `HostelLogs` impl is left alone).
+    pub hostel_log_range: HostelLogRange,
     /// Implemented resources. Default: [`Registry::builtin`].
     pub registry: Registry,
 }
@@ -87,6 +93,7 @@ impl KitConfig {
             http: None,
             parent_resources: DEFAULT_PARENT_RESOURCES.to_vec(),
             relogin_attempts: 3,
+            hostel_log_range: HostelLogRange::default(),
             registry: Registry::builtin(),
         }
     }
@@ -100,6 +107,7 @@ impl std::fmt::Debug for KitConfig {
             .field("custom_http", &self.http.is_some())
             .field("parent_resources", &self.parent_resources)
             .field("relogin_attempts", &self.relogin_attempts)
+            .field("hostel_log_range", &self.hostel_log_range)
             .field("registry", &self.registry)
             .finish()
     }
@@ -190,7 +198,9 @@ impl Sastrakit {
                 solver,
                 student_client,
                 parent_client,
-                registry: config.registry,
+                registry: config
+                    .registry
+                    .with_hostel_log_range(config.hostel_log_range),
                 parent_resources: config.parent_resources,
                 relogin_attempts: config.relogin_attempts.max(1),
                 account: RwLock::new(account),

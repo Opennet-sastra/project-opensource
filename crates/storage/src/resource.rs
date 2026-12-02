@@ -24,7 +24,12 @@ pub enum Resource {
     ExamSchedule,
     Hostel,
     HostelLogs,
-    FeeDues,
+    /// Fee dues of one institution tab (`accounts/Feedue.jsp?arg=N`; resource 20 rows of that
+    /// institution on the parent portal). Each tab syncs and fails on its own and writes only
+    /// its own `fee_dues.source` rows. "SASTRA Due" (`arg=1`, source `sastra`).
+    FeeDuesSastra,
+    /// "Hostel Due" (`arg=2`, source `hostel`).
+    FeeDuesHostel,
     PaymentReceipts,
     // ── academics extras ──
     /// End-semester assessment pattern per course (resource 57).
@@ -44,7 +49,7 @@ pub enum Resource {
 
 impl Resource {
     /// Every resource, student-specific first.
-    pub const ALL: [Resource; 22] = [
+    pub const ALL: [Resource; 23] = [
         Resource::Profile,
         Resource::Courses,
         Resource::AttendanceSummary,
@@ -57,7 +62,8 @@ impl Resource {
         Resource::ExamSchedule,
         Resource::Hostel,
         Resource::HostelLogs,
-        Resource::FeeDues,
+        Resource::FeeDuesSastra,
+        Resource::FeeDuesHostel,
         Resource::PaymentReceipts,
         // academics extras
         Resource::EndSemAssessment,
@@ -85,7 +91,8 @@ impl Resource {
             Resource::ExamSchedule => "exam_schedule",
             Resource::Hostel => "hostel",
             Resource::HostelLogs => "hostel_logs",
-            Resource::FeeDues => "fee_dues",
+            Resource::FeeDuesSastra => "fee_dues_sastra",
+            Resource::FeeDuesHostel => "fee_dues_hostel",
             Resource::PaymentReceipts => "payment_receipts",
             // academics extras
             Resource::EndSemAssessment => "end_sem_assessment",
@@ -102,6 +109,27 @@ impl Resource {
     /// Parse a stored name.
     pub fn from_name(s: &str) -> Option<Resource> {
         Resource::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+
+    /// The synced per-institution fee-due resources (SASTRA and Hostel; the SRC and Chennai
+    /// Campus tabs belong to other campuses and are not synced, by owner decision).
+    pub const FEE_DUES: [Resource; 2] = [Resource::FeeDuesSastra, Resource::FeeDuesHostel];
+
+    /// For a fee-due resource, the `fee_dues.source` value its rows carry (`sastra` or
+    /// `hostel`); `None` for every other resource.
+    pub const fn fee_due_source(self) -> Option<&'static str> {
+        match self {
+            Resource::FeeDuesSastra => Some("sastra"),
+            Resource::FeeDuesHostel => Some("hostel"),
+            _ => None,
+        }
+    }
+
+    /// The fee-due resource whose rows carry `source`, if any.
+    pub fn fee_dues_for_source(source: &str) -> Option<Resource> {
+        Resource::FEE_DUES
+            .into_iter()
+            .find(|r| r.fee_due_source() == Some(source))
     }
 
     /// True for sastra.edu resources that are not tied to a student
@@ -126,7 +154,8 @@ impl Resource {
                 | Resource::Grades
                 | Resource::SemesterResults
                 | Resource::ExamSchedule
-                | Resource::FeeDues
+                | Resource::FeeDuesSastra
+                | Resource::FeeDuesHostel
                 | Resource::PaymentReceipts
                 | Resource::Arrears
                 | Resource::Announcements
@@ -143,7 +172,8 @@ impl Resource {
             }
             Resource::InternalMarks
             | Resource::ExamSchedule
-            | Resource::FeeDues
+            | Resource::FeeDuesSastra
+            | Resource::FeeDuesHostel
             | Resource::PaymentReceipts
             | Resource::Announcements => 24 * HOUR,
             _ => 7 * 24 * HOUR,

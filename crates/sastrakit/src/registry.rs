@@ -112,6 +112,8 @@ pub trait PublicResource: Send + Sync + 'static {
 pub struct Registry {
     portal: BTreeMap<Resource, Arc<dyn ErasedPortal>>,
     public: BTreeMap<Resource, Arc<dyn ErasedPublic>>,
+    /// The `HostelLogs` entry is the built-in one (its range follows `KitConfig`).
+    builtin_hostel_logs: bool,
 }
 
 impl std::fmt::Debug for Registry {
@@ -119,6 +121,7 @@ impl std::fmt::Debug for Registry {
         f.debug_struct("Registry")
             .field("portal", &self.portal.keys().collect::<Vec<_>>())
             .field("public", &self.public.keys().collect::<Vec<_>>())
+            .field("builtin_hostel_logs", &self.builtin_hostel_logs)
             .finish()
     }
 }
@@ -142,9 +145,10 @@ impl Registry {
             .with_portal(crate::attendance::AttendanceMonthly)
             .with_portal(crate::attendance::AttendanceLogs)
             .with_portal(crate::attendance::Hostel)
+            .with_builtin_hostel_logs(crate::attendance::HostelLogRange::default())
             // ── end attendance + hostel ──
             // ── fees (phases 13, 14) ──
-            .with_portal(crate::fees::FeeDues)
+            .with_fee_dues()
             .with_portal(crate::fees::PaymentReceipts)
             // ── end fees ──
             // ── academics (home, resources 4, 22, 23, 27, 28, 29, timetable) ──
@@ -165,9 +169,36 @@ impl Registry {
             .with_public(crate::public::Calendar(site))
     }
 
+    /// The per-institution fee-due resources (SASTRA, Hostel).
+    fn with_fee_dues(self) -> Self {
+        crate::fees::FeeDuesTab::all().fold(self, Self::with_portal)
+    }
+
+    /// The built-in [`Resource::HostelLogs`] for `range`, marked as built-in so
+    /// [`KitConfig::hostel_log_range`](crate::KitConfig::hostel_log_range) can re-range it.
+    fn with_builtin_hostel_logs(mut self, range: crate::attendance::HostelLogRange) -> Self {
+        self = self.with_portal(crate::attendance::HostelLogs { range });
+        self.builtin_hostel_logs = true;
+        self
+    }
+
+    /// Apply [`KitConfig::hostel_log_range`](crate::KitConfig::hostel_log_range): replaces the
+    /// built-in hostel-log entry; a custom one (added with [`with_portal`](Self::with_portal))
+    /// or a registry without it is left alone.
+    pub(crate) fn with_hostel_log_range(self, range: crate::attendance::HostelLogRange) -> Self {
+        if self.builtin_hostel_logs {
+            self.with_builtin_hostel_logs(range)
+        } else {
+            self
+        }
+    }
+
     /// Add (or replace) the implementation of a portal resource.
     #[must_use]
     pub fn with_portal(mut self, resource: impl PortalResource) -> Self {
+        if resource.resource() == Resource::HostelLogs {
+            self.builtin_hostel_logs = false;
+        }
         self.portal.insert(
             resource.resource(),
             Arc::new(PortalEntry(Arc::new(resource))),

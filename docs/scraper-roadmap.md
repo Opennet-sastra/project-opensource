@@ -174,7 +174,7 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 11 | Exam Schedule | done (offline-verified; hall plan only in its empty state) | | `modules::exam_schedule`: resources 23 (schedule), 29 (nominal roll), 27 (hall plan) → `exam_schedules` |
 | 12 | Credits / Marks | done (offline-verified on student + parent captures) | | `modules::grades` (resource 28): grades, SGPA table, CGPA row → `grades` + `semester_results` |
 | 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) + `modules::fee_receipts` (resource 39, student only: real receipt numbers) → `payment_receipts`. See 2026-12-02 logs |
-| 14 | Fee Due | done (offline-verified on all four tabs; SRC / Chennai only in their empty state) | | `modules::fee_due` (index + `Feedue.jsp?arg=N`, student), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`. See 2026-12-02 log |
+| 14 | Fee Due | done (offline-verified on all four tabs; SRC / Chennai only in their empty state) | | `modules::fee_due` (`Feedue.jsp?arg=N`, student; index parser-only), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`, synced as two independent resources `FeeDuesSastra` (arg 1) / `FeeDuesHostel` (arg 2), each writing only its own `source`. SRC / Chennai Campus (args 4, 7) are other campuses: parser-only, not synced (owner decision). See the 2026-12-02 owner-decisions log |
 | 15 | Facade, docs, release | not started | | |
 
 ## 9. Session log (append, newest last)
@@ -381,7 +381,7 @@ and `https://webstream.sastra.edu/evarsityFeePayment/`. Denylist fragments added
 (test `denylist_blocks_state_changing_pages`).
 
 **Facade (`sastrakit::fees`)**
-- `FeeDues`: student = index → every tab → merged (any failed tab fails the resource, so stored dues
+- `FeeDues` (superseded by the per-tab resources, see the owner-decisions entry): student = index → every tab → merged (any failed tab fails the resource, so stored dues
   survive); parent (`client.kind()`) = resource 20. Listed in `DEFAULT_PARENT_RESOURCES`.
 - `source` = institution (`sastra`, `hostel`, `src`, `chennai_campus`, else `arg_N` / normalised
   institution text; `STUDENTS HOME` → `hostel`). `category` = mess / hostel / exam / tuition / other
@@ -539,7 +539,7 @@ student). `CourseRow` gains `faculty_code` and `gcr_code`. Wipe order updated.
   list / log, AJAX GET) need captures before anything can be stored from them.
 - A populated arrears page and a non-blank GCR code have not been seen.
 
-### 2026-12-02: Phase 9 (hour-wise), hostel attendance / absences, fee receipts, amount issued
+### 2026-12-02: Phase 9 (hour-wise), hostel attendance / absences, fee receipts
 
 Second capture round (student + parent), with the corrected `academy/...` paths and the sidebar
 resources beyond 30. All plain GETs; only counts and structure are recorded here.
@@ -564,7 +564,7 @@ resources beyond 30. All plain GETs; only counts and structure are recorded here
 - Resources 32 (hostel absent abstract) and 33 (hostel absent details): only the empty state was
   seen (33 on both portals, 32 on the parent; the student capture of 32 failed): one `width=97%`
   table with a lone `colspan=4` cell `No records found.` — a new wording. `empty_state` now accepts
-  it, and a title row above the empty cell (resource 71's shape). The student pages are larger only
+  it, and a title row above the empty cell. The student pages are larger only
   because of the shared dispatcher scripts. Populated columns unknown → `modules::hostel_absence`
   returns a `GenericTable` (header + rows as printed).
 - Resource 39 (fee receipts, student only; parent: `Dear , Please contact admin office!`): table
@@ -572,15 +572,12 @@ resources beyond 30. All plain GETs; only counts and structure are recorded here
   then `Total :`. Each number cell has `onclick="funPrintReeipt('<no>','<kind>')"` (kind 1 → online
   receipt page, 2 → payment acknowledgement; not fetched). `Particulars` concatenates the payment's
   fee heads, sometimes without a space. `modules::fee_receipts`.
-- Resource 71 (`SCHOLARSHIP AMOUNT ISSUED`): only the empty state on both portals (title row +
-  `No Record(s) Found`, `colspan=5`). `modules::amount_issued`: `GenericTable` + per-row paise from
-  an `Amount` column.
 - `accounts/Feedue.jsp?arg=4` (SRC) and `arg=7` (Chennai Campus) are now captured: the same page as
   `arg=1/2` in the empty state; the existing `fee_due` parser returns `Empty` unchanged.
 
 **Offline results (round 2)**: student — hour-wise grid, fee receipts and the hostel attendance
-form parse `Fresh`; resources 33 / 71 and fee tabs 2 / 4 / 7 `Empty`. Parent — hour-wise grid
-`Fresh` (identical to the student's), resources 32 / 33 / 71 `Empty`, resource 39 `LayoutChanged`
+form parse `Fresh`; resource 33 and fee tabs 2 / 4 / 7 `Empty`. Parent — hour-wise grid
+`Fresh` (identical to the student's), resources 32 / 33 `Empty`, resource 39 `LayoutChanged`
 (admin-office shell, as expected).
 
 **Facade**
@@ -599,17 +596,60 @@ form parse `Fresh`; resources 33 / 71 and fee tabs 2 / 4 / 7 `Empty`. Parent —
   portal (no resource 39) or a failed resource 39 → the previous per-head synthetic rows. Trade-off:
   a sync served by the parent portal changes ids (and granularity) of payment rows; the per-head
   breakdown of multi-head receipts is not stored.
-- Not synced: hostel attendance (needs a POST), hostel absences and amount issued (populated
-  layout never seen; no fitting table). So **no migration** was added: a `0007_money_issued.sql`
-  table for resource 71 would be designed blind; the parser output suffices until a populated
-  capture exists.
+- Not synced: hostel attendance (needs a POST; see the next entry), hostel absences (populated
+  layout never seen; no fitting table). So **no migration** was added.
 
 **Open**
-- A populated capture of resources 32 / 33 / 71, and of the hour-wise grid with `OD` / `ML` / `CL`
+- A populated capture of resources 32 / 33, and of the hour-wise grid with `OD` / `ML` / `CL`
   hours (symbols assumed to be those codes).
-- Whether `HostelAttendanceInner.jsp` answers a GET with the same parameters (not tried: no
-  unreviewed requests) — would allow filling `hostel_logs`.
+- ~~Whether `HostelAttendanceInner.jsp` answers a GET~~: superseded, the owner approved the
+  page's own POST (next entry).
 - Student-portal capture of resource 32.
+
+### 2026-12-02: Owner decisions: per-tab fee dues, hostel logs via POST, scope cuts
+
+**Fee dues split per tab.** `Resource::FeeDues` is replaced by `FeeDuesSastra`
+(`fee_dues_sastra`, `Feedue.jsp?arg=1`, source `sastra`) and `FeeDuesHostel` (`fee_dues_hostel`,
+`arg=2`, source `hostel`). Each fetches only its own page (the index is no longer read; it stays a
+parser), has its own `sync_state` row, fails on its own and writes only its own `source` rows:
+`Store::replace_fee_dues(student, resource, rows, hash)` deletes/diffs only that source (a row of
+another source is refused with `Error::OutOfScope`). Parent portal: each fetches resource 20 and
+keeps only its own institution's rows (`SASTRA`; `STUDENTS HOME` / `HOSTEL`). Demand keys are
+unchanged (`source:title:s<sem>:<ordinal>`). Both are in `SYNC_PRIORITY` (where `FeeDues` was) and
+`DEFAULT_PARENT_RESOURCES`; `Sastrakit::fees()` still returns every stored due. No migration (no
+schema change); an old `fee_dues` `sync_state` row is simply ignored, and the first per-tab sync
+is a baseline (no change events).
+**SRC (`arg=4`) and Chennai Campus (`arg=7`) are out of scope by owner decision** (other
+campuses): no resource, not synced; their `PageId`s and the shared `Feedue` parser stay
+(parser-only). Resource-20 rows of other institutions are ignored.
+
+**Hostel logs through the date-filter POST (owner-approved exception to GET-only).** The
+transport allows exactly one POST besides login (`http::is_allowed_read_post`): student portal,
+path exactly `academy/HostelAttendanceInner.jsp`, form exactly `iden=1`, `hdnFromDate`,
+`hdnToDate` (each once; strict `YYYY-MM-DD`, from ≤ to). It is read-only: it only filters the
+student's own check-in/out log by date range, as the page's `funView()` does. Sent with
+`X-Requested-With: XMLHttpRequest` and the form page as referer, redirects not followed (a
+redirect = session expired). Any other POST, or this path with other fields/values, is refused
+before a request (tests in `transport.rs` and `client.rs`).
+- API: `PortalClient::hostel_attendance(&session, from, to) ->
+  Result<FetchResult<Vec<HostelLogEntry>>>` (+ `hostel_attendance_raw` for capture);
+  `modules::hostel_attendance::parse_logs` parses `#tblInbox` (columns by header text, else the
+  last three cells = date, time, status; status kept raw). No table → `Empty` if the fragment
+  says "No record" / "No data", else `LayoutChanged`; header-only table → `Empty`.
+- Sync: `Resource::HostelLogs` → `hostel_logs` via `Store::replace_hostel_logs_in_range`, which
+  replaces only rows dated in the requested range (earlier semesters stay). Default range: the
+  current semester in IST (1 Jan–30 Jun / 1 Jul–31 Dec), configurable with
+  `KitConfig::hostel_log_range` (`HostelLogRange::CurrentSemester | Fixed { from, to }`). Times
+  are stored to the minute (schema `HH:MM`); two entries in the same minute keep the first.
+  Student portal only (not in `DEFAULT_PARENT_RESOURCES`).
+- `capture` now also saves the POST response for the current semester as
+  `academy_HostelAttendanceInner.jsp.html`; `fetch --offline <dir> hostel_logs` (or `all`) parses
+  it. **Not yet verified on real data**: the parser follows the page script and a reference
+  implementation; run a live capture to confirm the column layout.
+
+**Dropped / out of scope.** Resource 71 "Amount Issued" was removed (module, `PageId`, `fetch`
+entry, capture id). Resources 24 (Feedback) and 26 (Activities) stay unimplemented: out of scope
+by owner decision.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

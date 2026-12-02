@@ -13,11 +13,14 @@
 //!
 //! Scope: course-keyed resources marked *semester-scoped* replace only the
 //! rows of the given semester (`None` → the student's `current_semester`).
-//! Other student resources replace all of the student's rows; public
-//! resources replace the whole table.
+//! Fee dues replace only the rows of one `source` (one resource per portal
+//! tab, so one tab's write never deletes another tab's dues), hostel logs only
+//! the rows inside the fetched date range. Other student resources replace all
+//! of the student's rows; public resources replace the whole table.
 
 use std::collections::{HashMap, HashSet};
 
+use chrono::NaiveDate;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -40,6 +43,36 @@ use crate::views::StudentId;
 pub(crate) struct Scope {
     student: Option<i64>,
     semester: Option<u8>,
+    filter: Filter,
+}
+
+/// A narrower slice of a student's rows than "all of them".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Filter {
+    /// Every row of the student (or of the semester, for semester-scoped rows).
+    All,
+    /// Fee dues of one `source` (`sastra`, `hostel`, ...).
+    Source(&'static str),
+    /// Hostel logs dated within `from..=to`.
+    Dates(NaiveDate, NaiveDate),
+}
+
+impl Filter {
+    /// The source, or `None` (SQL `NULL`: no filter).
+    fn source(self) -> Option<&'static str> {
+        match self {
+            Filter::Source(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The date range as SQL text, or `(None, None)` (SQL `NULL`: no filter).
+    fn dates(self) -> (Option<String>, Option<String>) {
+        match self {
+            Filter::Dates(from, to) => (Some(date_sql(from)), Some(date_sql(to))),
+            _ => (None, None),
+        }
+    }
 }
 
 impl Scope {
@@ -48,6 +81,7 @@ impl Scope {
         Self {
             student: Some(student.0),
             semester: None,
+            filter: Filter::All,
         }
     }
 
@@ -86,6 +120,11 @@ pub(crate) trait Row: Serialize + Sized {
             }
         }
         Ok(v)
+    }
+    /// False when the row falls outside a [`Filter`] the row type supports. A write rejects
+    /// such a row: the next write of that scope would never clear it.
+    fn in_scope(&self, _filter: Filter) -> bool {
+        true
     }
     fn load(conn: &Connection, scope: &Scope) -> Result<Vec<Self>>;
     fn clear(conn: &Connection, scope: &Scope) -> Result<()>;
@@ -222,8 +261,34 @@ impl Store {
         rows: &[R],
         content_hash: &str,
     ) -> Result<ChangeSet> {
-        let resource = R::RESOURCE;
+        self.replace_scoped(
+            R::RESOURCE,
+            student,
+            semester,
+            Filter::All,
+            rows,
+            content_hash,
+        )
+    }
+
+    /// [`replace`](Self::replace) of the `filter` slice only, bookkept (`sync_state`,
+    /// `change_events`) as `resource`.
+    pub(crate) fn replace_scoped<R: Row>(
+        &self,
+        resource: Resource,
+        student: Option<StudentId>,
+        semester: Option<u8>,
+        filter: Filter,
+        rows: &[R],
+        content_hash: &str,
+    ) -> Result<ChangeSet> {
         debug_assert_eq!(resource.is_public(), student.is_none());
+        if let Some(row) = rows.iter().find(|r| !r.in_scope(filter)) {
+            return Err(Error::OutOfScope {
+                resource: resource.as_str(),
+                key: row.key(),
+            });
+        }
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         let sid = student.map(|s| s.0);
@@ -242,6 +307,7 @@ impl Store {
         let scope = Scope {
             student: sid,
             semester,
+            filter,
         };
 
         let state: Option<(Option<String>, Option<i64>)> = tx
@@ -517,6 +583,7 @@ impl Store {
         self.replace(Some(student), None, &rows, content_hash)
     }
 
+    /// Replace every stored hostel log of the student.
     pub fn replace_hostel_logs(
         &self,
         student: StudentId,
@@ -526,13 +593,53 @@ impl Store {
         self.replace(Some(student), None, rows, content_hash)
     }
 
+    /// Replace the hostel logs dated `from..=to` (the range the portal was asked for); logs
+    /// outside it are kept, so earlier ranges (past semesters) stay. Every row must lie in the
+    /// range ([`Error::OutOfScope`] otherwise). `sync_state.row_count` counts this range only.
+    pub fn replace_hostel_logs_in_range(
+        &self,
+        student: StudentId,
+        from: NaiveDate,
+        to: NaiveDate,
+        rows: &[HostelLogRow],
+        content_hash: &str,
+    ) -> Result<ChangeSet> {
+        self.replace_scoped(
+            Resource::HostelLogs,
+            Some(student),
+            None,
+            Filter::Dates(from, to),
+            rows,
+            content_hash,
+        )
+    }
+
+    /// Replace the fee dues of one portal tab: `resource` is one of the per-source fee-due
+    /// resources ([`Resource::fee_due_source`]); only rows with that `source` are deleted, so
+    /// one tab's write never touches another tab's dues. Every row must carry that `source`
+    /// ([`Error::OutOfScope`] otherwise).
+    ///
+    /// # Panics
+    ///
+    /// If `resource` is not a fee-due resource (a caller bug).
     pub fn replace_fee_dues(
         &self,
         student: StudentId,
+        resource: Resource,
         rows: &[FeeDueRow],
         content_hash: &str,
     ) -> Result<ChangeSet> {
-        self.replace(Some(student), None, rows, content_hash)
+        let source = resource
+            .fee_due_source()
+            .unwrap_or_else(|| panic!("{resource} is not a fee-due resource"));
+        self.replace_scoped(
+            resource,
+            Some(student),
+            None,
+            Filter::Source(source),
+            rows,
+            content_hash,
+        )
     }
 
     pub fn replace_payment_receipts(
@@ -1204,11 +1311,19 @@ impl Row for HostelLogRow {
             self.log_time.map_or_else(String::new, time_sql)
         )
     }
+    fn in_scope(&self, filter: Filter) -> bool {
+        match filter {
+            Filter::Dates(from, to) => (from..=to).contains(&self.log_date),
+            _ => true,
+        }
+    }
     fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
+        let (from, to) = s.filter.dates();
         query_vec(
             conn,
-            "SELECT log_date, log_time, direction FROM hostel_logs WHERE student_id = ?1",
-            [s.sid()?],
+            "SELECT log_date, log_time, direction FROM hostel_logs WHERE student_id = ?1
+               AND (?2 IS NULL OR log_date BETWEEN ?2 AND ?3)",
+            params![s.sid()?, from, to],
             |r| {
                 Ok(HostelLogRow {
                     log_date: col_date(r, 0)?,
@@ -1219,7 +1334,12 @@ impl Row for HostelLogRow {
         )
     }
     fn clear(conn: &Connection, s: &Scope) -> Result<()> {
-        conn.execute("DELETE FROM hostel_logs WHERE student_id = ?1", [s.sid()?])?;
+        let (from, to) = s.filter.dates();
+        conn.execute(
+            "DELETE FROM hostel_logs WHERE student_id = ?1
+               AND (?2 IS NULL OR log_date BETWEEN ?2 AND ?3)",
+            params![s.sid()?, from, to],
+        )?;
         Ok(())
     }
     fn insert(&self, conn: &Connection, s: &Scope) -> Result<()> {
@@ -1237,7 +1357,9 @@ impl Row for HostelLogRow {
 }
 
 impl Row for FeeDueRow {
-    const RESOURCE: Resource = Resource::FeeDues;
+    /// Unused: fee dues are always written per source by `replace_fee_dues`, which names the
+    /// resource.
+    const RESOURCE: Resource = Resource::FeeDuesSastra;
 
     fn key(&self) -> String {
         self.demand_key.clone()
@@ -1261,13 +1383,19 @@ impl Row for FeeDueRow {
         }
         Ok(v)
     }
+    fn in_scope(&self, filter: Filter) -> bool {
+        match filter {
+            Filter::Source(source) => self.source.as_deref() == Some(source),
+            _ => true,
+        }
+    }
     fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
         query_vec(
             conn,
             "SELECT demand_key, source, category, fee_type, academic_year, amount_paise, paid_paise, due_date, status,
                     semester
-             FROM fee_dues WHERE student_id = ?1 ORDER BY id",
-            [s.sid()?],
+             FROM fee_dues WHERE student_id = ?1 AND (?2 IS NULL OR source = ?2) ORDER BY id",
+            params![s.sid()?, s.filter.source()],
             |r| {
                 Ok(FeeDueRow {
                     demand_key: r.get(0)?,
@@ -1285,7 +1413,10 @@ impl Row for FeeDueRow {
         )
     }
     fn clear(conn: &Connection, s: &Scope) -> Result<()> {
-        conn.execute("DELETE FROM fee_dues WHERE student_id = ?1", [s.sid()?])?;
+        conn.execute(
+            "DELETE FROM fee_dues WHERE student_id = ?1 AND (?2 IS NULL OR source = ?2)",
+            params![s.sid()?, s.filter.source()],
+        )?;
         Ok(())
     }
     fn insert(&self, conn: &Connection, s: &Scope) -> Result<()> {
