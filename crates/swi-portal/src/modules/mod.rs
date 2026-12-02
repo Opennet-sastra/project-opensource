@@ -72,6 +72,14 @@ pub mod fee_collections;
 pub mod fee_due;
 pub mod fee_due_resource;
 // ── end fees ──
+// ── academics page modules ──────────────────────────────────────────────────
+pub mod courses;
+pub mod exam_schedule;
+pub mod grades;
+pub mod internal_marks;
+pub mod profile;
+mod tables;
+pub mod timetable;
 
 /// A parsed portal page. Implemented by every page module; see the [module docs](self) for the
 /// template.
@@ -141,6 +149,13 @@ pub enum PageId {
     // ── attendance + hostel additions ──
     /// Mentor meeting details (resource 15).
     MentorMeetings,
+    // ── academics ──
+    /// "GENERAL PROFILE" (resource 1): name, register no, photo.
+    GeneralProfile,
+    /// Nominal roll: subjects appearing for the end-semester exams (resource 29).
+    NominalRoll,
+    /// End-semester hall plan: venue/seat (resource 27).
+    HallPlan,
 }
 
 /// Path of the generic resource dispatcher page (`getStudentDetails(N)` in the sidebar).
@@ -180,6 +195,10 @@ impl PageId {
         Self::CourseLog,
         // attendance + hostel additions
         Self::MentorMeetings,
+        // academics
+        Self::GeneralProfile,
+        Self::NominalRoll,
+        Self::HallPlan,
     ];
 
     /// Path relative to the portal base.
@@ -208,6 +227,10 @@ impl PageId {
             Self::CourseRegistration => "StudentCourseRegistrationIndex.jsp",
             // attendance + hostel additions
             Self::MentorMeetings => "resource/StudentDetailsResources.jsp?resourceid=15",
+            // academics
+            Self::GeneralProfile => "resource/StudentDetailsResources.jsp?resourceid=1",
+            Self::NominalRoll => "resource/StudentDetailsResources.jsp?resourceid=29",
+            Self::HallPlan => "resource/StudentDetailsResources.jsp?resourceid=27",
         }
     }
 
@@ -237,6 +260,10 @@ impl PageId {
             Self::CourseRegistration => "course_registration",
             // attendance + hostel additions
             Self::MentorMeetings => "mentor_meetings",
+            // academics
+            Self::GeneralProfile => "general_profile",
+            Self::NominalRoll => "nominal_roll",
+            Self::HallPlan => "hall_plan",
         }
     }
 

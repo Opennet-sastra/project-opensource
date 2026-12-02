@@ -25,6 +25,14 @@ mod common;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use swi_portal::modules::{
+    courses,
+    exam_schedule,
+    grades,
+    internal_marks,
+    profile,
+    timetable, // academics
+};
 use swi_portal::{
     engine,
     modules::{absent_hours, attendance, capture_file_name, hostel, mentor_meetings, Page},
@@ -64,6 +72,19 @@ const PARSERS: &[(PageId, Parser)] = &[
         erased::<fees::fee_due_resource::FeeDueResource>,
     ),
     // ── end fees ──
+    // ── academics ──
+    (PageId::Home, erased::<profile::Home>),
+    (PageId::GeneralProfile, erased::<profile::GeneralProfile>),
+    (PageId::CourseHistory, erased::<courses::Courses>),
+    (PageId::Timetable, erased::<timetable::TimetablePage>),
+    (
+        PageId::InternalMarks,
+        erased::<internal_marks::InternalMarksPage>,
+    ),
+    (PageId::Grades, erased::<grades::GradesPage>),
+    (PageId::ExamSchedule, erased::<exam_schedule::ExamSchedule>),
+    (PageId::NominalRoll, erased::<exam_schedule::NominalRoll>),
+    (PageId::HallPlan, erased::<exam_schedule::HallPlan>),
 ];
 
 /// Run a typed page parser and turn its output into JSON.
