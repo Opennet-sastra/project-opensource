@@ -30,6 +30,8 @@ use swi_portal::{
     modules::{absent_hours, attendance, capture_file_name, hostel, mentor_meetings, Page},
     ClientConfig, FetchResult, PageId, PortalClient,
 };
+// fees (phases 13, 14)
+use swi_portal::modules as fees;
 
 type Parser = fn(&str) -> FetchResult<Value>;
 
@@ -44,6 +46,24 @@ const PARSERS: &[(PageId, Parser)] = &[
         erased::<mentor_meetings::MentorMeetings>,
     ),
     // ── end attendance + hostel ──
+    // ── fees (phases 13, 14) ──
+    (PageId::FeeDueIndex, erased::<fees::fee_due::FeeDueIndex>),
+    (PageId::FeeDueCampus, erased::<fees::fee_due::FeeDueSastra>),
+    (PageId::FeeDueHostel, erased::<fees::fee_due::FeeDueHostel>),
+    (PageId::FeeDueSrc, erased::<fees::fee_due::FeeDueSrc>),
+    (
+        PageId::FeeDueChennai,
+        erased::<fees::fee_due::FeeDueChennai>,
+    ),
+    (
+        PageId::FeeCollections,
+        erased::<fees::fee_collections::FeeCollections>,
+    ),
+    (
+        PageId::FeeDueResource,
+        erased::<fees::fee_due_resource::FeeDueResource>,
+    ),
+    // ── end fees ──
 ];
 
 /// Run a typed page parser and turn its output into JSON.

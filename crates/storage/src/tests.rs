@@ -240,6 +240,43 @@ fn removed_fee_and_new_due_are_recorded() {
 }
 
 #[test]
+fn fee_columns_from_0005_round_trip() {
+    let (store, s) = setup();
+    let dues = vec![FeeDueRow {
+        demand_key: "sastra:1".into(),
+        source: Some("sastra".into()),
+        fee_type: "Tuition Fees".into(),
+        amount_paise: 100,
+        semester: Some(3),
+        ..Default::default()
+    }];
+    store
+        .replace_fee_dues(s, &dues, &content_hash(&dues).unwrap())
+        .unwrap();
+    let receipts = vec![ReceiptRow {
+        receipt_no: "c-1".into(),
+        amount_paise: 200,
+        source: Some("hostel".into()),
+        category: Some("mess".into()),
+        semester: Some(2),
+        ..Default::default()
+    }];
+    store
+        .replace_payment_receipts(s, &receipts, &content_hash(&receipts).unwrap())
+        .unwrap();
+    let fees = store.fees(s).unwrap();
+    assert_eq!(fees.dues[0].semester, Some(3));
+    assert_eq!(fees.receipts[0].source.as_deref(), Some("hostel"));
+    assert_eq!(fees.receipts[0].category.as_deref(), Some("mess"));
+    assert_eq!(fees.receipts[0].semester, Some(2));
+    // A re-sync with the same rows is unchanged.
+    let set = store
+        .replace_payment_receipts(s, &receipts, &content_hash(&receipts).unwrap())
+        .unwrap();
+    assert!(set.inserted.is_empty() && set.removed.is_empty());
+}
+
+#[test]
 fn failure_keeps_data() {
     let (store, s) = setup();
     let rows = vec![AttendanceSummaryRow {
@@ -828,7 +865,7 @@ fn migration_0002_keeps_v1_rows_and_widens_checks() {
             .is_err());
     }
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 2);
+    assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
     let s = StudentId(7);
     assert_eq!(count(&store, "credentials"), 1);
     let hash: String = store

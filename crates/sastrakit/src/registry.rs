@@ -143,6 +143,10 @@ impl Registry {
             .with_portal(crate::attendance::AttendanceLogs)
             .with_portal(crate::attendance::Hostel)
             // ── end attendance + hostel ──
+            // ── fees (phases 13, 14) ──
+            .with_portal(crate::fees::FeeDues)
+            .with_portal(crate::fees::PaymentReceipts)
+            // ── end fees ──
             .with_public(crate::public::Announcements(site.clone()))
             .with_public(crate::public::Calendar(site))
     }

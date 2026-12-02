@@ -1149,7 +1149,8 @@ impl Row for FeeDueRow {
     fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
         query_vec(
             conn,
-            "SELECT demand_key, source, category, fee_type, academic_year, amount_paise, paid_paise, due_date, status
+            "SELECT demand_key, source, category, fee_type, academic_year, amount_paise, paid_paise, due_date, status,
+                    semester
              FROM fee_dues WHERE student_id = ?1 ORDER BY id",
             [s.sid()?],
             |r| {
@@ -1163,6 +1164,7 @@ impl Row for FeeDueRow {
                     paid_paise: r.get(6)?,
                     due_date: col_opt_date(r, 7)?,
                     status: r.get(8)?,
+                    semester: r.get(9)?,
                 })
             },
         )
@@ -1174,8 +1176,8 @@ impl Row for FeeDueRow {
     fn insert(&self, conn: &Connection, s: &Scope) -> Result<()> {
         conn.execute(
             "INSERT INTO fee_dues (student_id, demand_key, source, category, fee_type, academic_year,
-                 amount_paise, paid_paise, due_date, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 amount_paise, paid_paise, due_date, status, semester)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 s.sid()?,
                 self.demand_key,
@@ -1186,7 +1188,8 @@ impl Row for FeeDueRow {
                 self.amount_paise,
                 self.paid_paise,
                 opt_date_sql(self.due_date),
-                self.status
+                self.status,
+                self.semester
             ],
         )?;
         Ok(())
@@ -1205,8 +1208,8 @@ impl Row for ReceiptRow {
     fn load(conn: &Connection, s: &Scope) -> Result<Vec<Self>> {
         query_vec(
             conn,
-            "SELECT receipt_no, paid_on, fee_type, mode, amount_paise FROM payment_receipts
-             WHERE student_id = ?1 ORDER BY id",
+            "SELECT receipt_no, paid_on, fee_type, mode, amount_paise, source, category, semester
+             FROM payment_receipts WHERE student_id = ?1 ORDER BY id",
             [s.sid()?],
             |r| {
                 Ok(ReceiptRow {
@@ -1215,6 +1218,9 @@ impl Row for ReceiptRow {
                     fee_type: r.get(2)?,
                     mode: r.get(3)?,
                     amount_paise: r.get(4)?,
+                    source: r.get(5)?,
+                    category: r.get(6)?,
+                    semester: r.get(7)?,
                 })
             },
         )
@@ -1228,15 +1234,19 @@ impl Row for ReceiptRow {
     }
     fn insert(&self, conn: &Connection, s: &Scope) -> Result<()> {
         conn.execute(
-            "INSERT INTO payment_receipts (student_id, receipt_no, paid_on, fee_type, mode, amount_paise)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO payment_receipts (student_id, receipt_no, paid_on, fee_type, mode, amount_paise,
+                 source, category, semester)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![
                 s.sid()?,
                 self.receipt_no,
                 opt_date_sql(self.paid_on),
                 self.fee_type,
                 self.mode,
-                self.amount_paise
+                self.amount_paise,
+                self.source,
+                self.category,
+                self.semester
             ],
         )?;
         Ok(())

@@ -169,6 +169,7 @@ pub struct FeeDueView {
     pub paid_paise: Option<i64>,
     pub due_date: Option<NaiveDate>,
     pub status: Option<String>,
+    pub semester: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +179,9 @@ pub struct ReceiptView {
     pub fee_type: Option<String>,
     pub mode: Option<String>,
     pub amount_paise: i64,
+    pub source: Option<String>,
+    pub category: Option<String>,
+    pub semester: Option<i64>,
 }
 
 /// Fee demands plus receipts.

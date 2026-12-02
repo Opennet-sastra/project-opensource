@@ -173,8 +173,8 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 10 | Absent Details | done (offline-verified on student + parent captures) | | `modules::absent_hours` (resource 25): one row per absent hour (date, period 1-8, course). Synced to `attendance_logs` with status `A` |
 | 11 | Exam Schedule | not started | | |
 | 12 | Credits / Marks | not started | | |
-| 13 | Fee Collections | not started | | |
-| 14 | Fee Due | not started | | |
+| 13 | Fee Collections | done (offline-verified on student + parent captures) | | `modules::fee_collections` (resource 12, both portals) → `payment_receipts`. See 2026-12-02 log |
+| 14 | Fee Due | done (offline-verified; SRC / Chennai tabs not captured) | | `modules::fee_due` (index + `Feedue.jsp?arg=N`, student), `modules::fee_due_resource` (resource 20, parent) → `fee_dues`. See 2026-12-02 log |
 | 15 | Facade, docs, release | not started | | |
 
 ## 9. Session log (append, newest last)
@@ -342,6 +342,63 @@ add their own block.
   capture again before writing `hostel_logs`.
 - Attendance empty state at the start of a semester is assumed (headers without rows, or the
   shared empty state); not yet observed.
+### 2026-12-02: Phases 13 and 14 (fees)
+
+**Pages (student portal unless noted; all plain GETs, server-rendered HTML)**
+- `accounts/FeedueIndex.jsp`: no data; one `<div onclick="funLoadFeeDue(N)">` per institution, which
+  loads `../accounts/Feedue.jsp?arg=N`. Tabs: `1` SASTRA Due, `2` Hostel Due, `4` SRC Due, `7` Chennai
+  Campus Due. `modules::fee_due::FeeDueIndex` parses the tabs (markers `funLoadFeeDue`, `Feedue.jsp`),
+  so a new institution is fetched without a code change. `PageId`s added: `fee_due_src` (arg 4),
+  `fee_due_chennai` (arg 7) — **not captured yet**, assumed to share the arg 1/2 layout.
+- `accounts/Feedue.jsp?arg=N`: `<form id="frmFeeDue">` (marker) with one table, title row `FEE DUE`,
+  header row *(checkbox)* / `Sem.` / `Fee Details` / `Due Date` / `Due Amount`. Each data row's
+  checkbox value is `amount,dueId,allowed` (page script: `arr[0]` amount, `arr[1]` transaction id,
+  `arr[2]==1` selectable) → `FeeDue.due_id`, `FeeDue.payable`. Then a `Total :` row (2 cells), a
+  gateway row (a `<TD>` outside any `<TR>`, repaired by the parser) and an "Exam Fee Split-up" notes
+  row; rows whose cell count differs from the header are skipped. Hidden inputs sit inside `<TR>`
+  outside `<TD>` (foster-parented; harmless).
+- **Empty state** (`arg=2` for a day scholar): same form, a lone `No Record(s) Found` row and **no**
+  `<table>` start tag (only a stray `</TABLE>`). A naive `<table` search finds nothing; the parser
+  treats form + that text as `Empty`; form without table and without that text is `LayoutChanged`.
+- `resource/StudentDetailsResources.jsp?resourceid=12` (both portals): table `FEE COLLECTIONS`,
+  `Sem.` / `Institution` / `Particulars` / `Amount Collected` / `Collected Date`, one row per fee head
+  (a single payment spans several rows), then a `Total :` row (3 cells, skipped). Institutions seen:
+  `SASTRA`, `STUDENTS HOME` (hostel). **No receipt number** on the page. The page ends in an
+  unterminated `<!-- ... intResourceId == ...` JSP comment (html5ever handles it).
+- Parent portal: `accounts/Feedue*.jsp` are an empty 404 (would read as expiry!). Dues come from
+  `resource/StudentDetailsResources.jsp?resourceid=20`: table `FEE DUE` with `Sem.` / `Institution` /
+  `Particulars` / `Due Amount` / `Due Date`, a `Total :` row and the notes row; no checkbox, so no due
+  id (`modules::fee_due_resource`). The student portal answers resource 20 with an empty body (no
+  table, no empty-state text) → `LayoutChanged`; the facade never requests it there.
+- Dates are `DD-MM-YYYY`, amounts `12,345.67` (Indian grouping) → `parse_money_paise`. Offline
+  check: parsed sums equal each page's `Total :` row on both portals.
+
+**Read-only**: the due page's form/script targets `online/CUBRequest.jsp`, `online/ZOHORequest.jsp`,
+`online/CUBVerification.jsp`, `online/ZOHOVerification.jsp`, `online/billdeskRequest.jsp`,
+`online/billdeskVerifyMode.jsp`, `accounts/PayMode.jsp`, `accounts/FeedueInner.jsp` (cancel, POST)
+and `https://webstream.sastra.edu/evarsityFeePayment/`. Denylist fragments added: `online/`,
+`cubrequest`, `zohorequest`, `verification`, `billdesk`, `paymode`, `feedueinner`, `feepayment`
+(test `denylist_blocks_state_changing_pages`).
+
+**Facade (`sastrakit::fees`)**
+- `FeeDues`: student = index → every tab → merged (any failed tab fails the resource, so stored dues
+  survive); parent (`client.kind()`) = resource 20. Listed in `DEFAULT_PARENT_RESOURCES`.
+- `source` = institution (`sastra`, `hostel`, `src`, `chennai_campus`, else `arg_N` / normalised
+  institution text; `STUDENTS HOME` → `hostel`). `category` = mess / hostel / exam / tuition / other
+  from the title (hostel source as fallback). `status` = `pending` (no processing/waived state seen).
+- `demand_key` = `source:normalised title:s<sem>:<ordinal>`. The student page's due id is **not**
+  used, because the parent page has none and keys must not change when the parent portal serves a
+  sync.
+- `PaymentReceipts`: resource 12 on either portal; `receipt_no` = `c-` + 16 hex of a hash of date +
+  paise + source + normalised particulars + semester + ordinal.
+- Storage migration `0005_fees.sql` (additive): `fee_dues.semester`, `payment_receipts.source`,
+  `category`, `semester`.
+
+**Open**
+- SRC / Chennai Campus tabs (args 4, 7) not captured; a processing/verification row (the page has
+  `funVerification` and pending-online-receipt code) and a waived state were never seen.
+- Whether parent resource 20 shows `No Record(s) Found` when nothing is due (assumed, as on other
+  resource pages).
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

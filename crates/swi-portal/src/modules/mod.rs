@@ -67,6 +67,11 @@ pub mod empty_state;
 pub mod hostel;
 pub mod mentor_meetings;
 // ── end attendance + hostel pages ───────────────────────────────────────────
+// ── fees (phases 13, 14) ──
+pub mod fee_collections;
+pub mod fee_due;
+pub mod fee_due_resource;
+// ── end fees ──
 
 /// A parsed portal page. Implemented by every page module; see the [module docs](self) for the
 /// template.
@@ -107,12 +112,22 @@ pub enum PageId {
     Grades,
     /// Weekly timetable.
     Timetable,
-    /// Fee dues index.
+    /// Fee dues index: one tab per institution, each loading `accounts/Feedue.jsp?arg=N`.
+    /// Confirmed live.
     FeeDueIndex,
-    /// Fee dues, campus (`arg=1`).
+    /// Fee dues, "SASTRA Due" tab (`arg=1`). Confirmed live.
     FeeDueCampus,
-    /// Fee dues, hostel (`arg=2`).
+    /// Fee dues, "Hostel Due" tab (`arg=2`). Confirmed live.
     FeeDueHostel,
+    /// Fee dues, "SRC Due" tab (`arg=4`, from the index page; not captured yet).
+    FeeDueSrc,
+    /// Fee dues, "Chennai Campus Due" tab (`arg=7`, from the index page; not captured yet).
+    FeeDueChennai,
+    /// Fee collections / payment history (resource 12). Confirmed live on both portals.
+    FeeCollections,
+    /// Fee dues as one table (resource 20). Parent portal only (confirmed live); the student
+    /// portal serves an empty body here.
+    FeeDueResource,
     /// Hour-wise attendance.
     HourWiseAttendance,
     /// Course log (may need a course selection first).
@@ -156,6 +171,10 @@ impl PageId {
         Self::FeeDueIndex,
         Self::FeeDueCampus,
         Self::FeeDueHostel,
+        Self::FeeDueSrc,
+        Self::FeeDueChennai,
+        Self::FeeCollections,
+        Self::FeeDueResource,
         Self::Hostel,
         Self::HostelAttendance,
         Self::CourseLog,
@@ -178,6 +197,10 @@ impl PageId {
             Self::FeeDueIndex => "accounts/FeedueIndex.jsp",
             Self::FeeDueCampus => "accounts/Feedue.jsp?arg=1",
             Self::FeeDueHostel => "accounts/Feedue.jsp?arg=2",
+            Self::FeeDueSrc => "accounts/Feedue.jsp?arg=4",
+            Self::FeeDueChennai => "accounts/Feedue.jsp?arg=7",
+            Self::FeeCollections => "resource/StudentDetailsResources.jsp?resourceid=12",
+            Self::FeeDueResource => "resource/StudentDetailsResources.jsp?resourceid=20",
             Self::HourWiseAttendance => "studentHourWiseAttendance.jsp",
             Self::CourseLog => "StudentCourseLogDetails.jsp",
             Self::InternalMarkDetails => "studentInternalMarkDetails.jsp",
@@ -203,6 +226,10 @@ impl PageId {
             Self::FeeDueIndex => "fee_due_index",
             Self::FeeDueCampus => "fee_due_campus",
             Self::FeeDueHostel => "fee_due_hostel",
+            Self::FeeDueSrc => "fee_due_src",
+            Self::FeeDueChennai => "fee_due_chennai",
+            Self::FeeCollections => "fee_collections",
+            Self::FeeDueResource => "fee_due_resource",
             Self::HourWiseAttendance => "hour_wise_attendance",
             Self::CourseLog => "course_log",
             Self::InternalMarkDetails => "internal_mark_details",

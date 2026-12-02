@@ -330,7 +330,8 @@ impl Store {
         let conn = self.conn();
         let dues = query_vec(
             &conn,
-            "SELECT demand_key, source, category, fee_type, academic_year, amount_paise, paid_paise, due_date, status
+            "SELECT demand_key, source, category, fee_type, academic_year, amount_paise, paid_paise, due_date, status,
+                    semester
              FROM fee_dues WHERE student_id = ?1 ORDER BY due_date IS NULL, due_date, id",
             [student.0],
             |r| {
@@ -344,13 +345,14 @@ impl Store {
                     paid_paise: r.get(6)?,
                     due_date: col_opt_date(r, 7)?,
                     status: r.get(8)?,
+                    semester: r.get(9)?,
                 })
             },
         )?;
         let receipts = query_vec(
             &conn,
-            "SELECT receipt_no, paid_on, fee_type, mode, amount_paise FROM payment_receipts
-             WHERE student_id = ?1 ORDER BY paid_on DESC, id DESC",
+            "SELECT receipt_no, paid_on, fee_type, mode, amount_paise, source, category, semester
+             FROM payment_receipts WHERE student_id = ?1 ORDER BY paid_on DESC, id DESC",
             [student.0],
             |r| {
                 Ok(ReceiptView {
@@ -359,6 +361,9 @@ impl Store {
                     fee_type: r.get(2)?,
                     mode: r.get(3)?,
                     amount_paise: r.get(4)?,
+                    source: r.get(5)?,
+                    category: r.get(6)?,
+                    semester: r.get(7)?,
                 })
             },
         )?;

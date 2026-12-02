@@ -16,6 +16,8 @@ use crate::views::{Student, StudentId};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_sessions_unsupported.sql"),
+    // 0003 / 0004 are reserved for parallel branches; keep this list in file-name order.
+    include_str!("../migrations/0005_fees.sql"),
 ];
 
 /// Schema version this build writes (`PRAGMA user_version`).

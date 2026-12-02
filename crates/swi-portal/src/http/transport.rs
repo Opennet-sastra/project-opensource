@@ -31,6 +31,19 @@ pub const FORBIDDEN_PATH_FRAGMENTS: &[&str] = &[
     "payment",
     "paynow",
     "onlinepay",
+    // fee pages (`accounts/Feedue.jsp`): gateway request/verification handlers under
+    // `online/` (`CUBRequest.jsp`, `ZOHORequest.jsp`, `CUBVerification.jsp`,
+    // `ZOHOVerification.jsp`, `billdeskRequest.jsp`, `billdeskVerifyMode.jsp`),
+    // `accounts/PayMode.jsp`, the cancel handler `accounts/FeedueInner.jsp` (POST) and the
+    // external `evarsityFeePayment/` portal. Only `Feedue.jsp` / `FeedueIndex.jsp` are read.
+    "online/",
+    "cubrequest",
+    "zohorequest",
+    "verification",
+    "billdesk",
+    "paymode",
+    "feedueinner",
+    "feepayment",
     // generic mutation handlers (`funSaveRequest`, ...)
     "saverequest",
     "save",
@@ -314,6 +327,16 @@ mod tests {
             "x.jsp?action=submit",
             "resource/StudentDetailsResources.jsp?resourceid=8",
             "resource/StudentDetailsResources.jsp?resourceid=08&x=1",
+            // endpoints referenced by the fee due page's form and scripts
+            "online/CUBRequest.jsp?institutionid=1&transactionids=1&regno=1",
+            "online/ZOHORequest.jsp?InstitutionId=1",
+            "online/CUBVerification.jsp?onlinereceiptid=1",
+            "online/ZOHOVerification.jsp?receiptid=1",
+            "online/billdeskRequest.jsp?transactionids=1",
+            "online/billdeskVerifyMode.jsp?onlinereceiptid=1",
+            "accounts/PayMode.jsp?transactionids=1",
+            "accounts/FeedueInner.jsp",
+            "https://webstream.sastra.edu/evarsityFeePayment/",
         ] {
             assert!(is_forbidden_path(path), "{path} should be refused");
         }
@@ -322,6 +345,9 @@ mod tests {
             "resource/StudentDetailsResources.jsp?resourceid=7",
             "academy/frmStudentTimetable.jsp",
             "accounts/Feedue.jsp?arg=1",
+            "accounts/Feedue.jsp?arg=7",
+            "accounts/FeedueIndex.jsp",
+            "resource/StudentDetailsResources.jsp?resourceid=12",
             "StudentCourseRegistrationIndex.jsp",
             "HostelAttendance.jsp",
             "resource/StudentDetailsResources.jsp?resourceid=80",

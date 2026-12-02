@@ -46,6 +46,7 @@
 mod attendance;
 mod error;
 mod event;
+mod fees;
 mod kit;
 mod public;
 mod reads;

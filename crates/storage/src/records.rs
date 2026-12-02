@@ -196,6 +196,8 @@ pub struct FeeDueRow {
     pub due_date: Option<NaiveDate>,
     /// pending / processing / waived (portal vocabulary).
     pub status: Option<String>,
+    /// Semester the demand belongs to (migration 0005).
+    pub semester: Option<i64>,
 }
 
 /// One payment receipt. `receipt_no` is the stable id.
@@ -206,6 +208,12 @@ pub struct ReceiptRow {
     pub fee_type: Option<String>,
     pub mode: Option<String>,
     pub amount_paise: i64,
+    /// Institution collected for, normalised (`sastra`, `hostel`, ...) (migration 0005).
+    pub source: Option<String>,
+    /// tuition / hostel / mess / exam / other (migration 0005).
+    pub category: Option<String>,
+    /// Semester (migration 0005).
+    pub semester: Option<i64>,
 }
 
 /// A public-site announcement. `url` is the stable id.

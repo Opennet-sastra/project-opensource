@@ -32,6 +32,11 @@ pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
     Resource::AttendanceLogs,
     Resource::Hostel,
     // ── end attendance + hostel ──
+    // ── fees: resource 12 (same layout); dues via resource 20 on the parent portal, picked
+    //    by `client.kind()` in `fees::FeeDues` ──
+    Resource::FeeDues,
+    Resource::PaymentReceipts,
+    // ── end fees ──
 ];
 
 /// Settings for [`Sastrakit::open`].
