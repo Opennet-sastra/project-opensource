@@ -1033,6 +1033,46 @@ fn unsupported_is_recorded_but_reads_as_never() {
 }
 
 #[test]
+fn unsupported_does_not_clobber_a_resource_filled_by_another_sync() {
+    let (store, s) = setup();
+    store
+        .conn()
+        .execute(
+            "INSERT INTO sync_state (student_id, resource, last_attempt_at, last_success_at, last_status, row_count)
+             VALUES (NULL, 'period_times', 1, 1, 'ok', 11)",
+            [],
+        )
+        .unwrap();
+    store
+        .record_sync_failure(
+            None,
+            Resource::PeriodTimes,
+            SyncFailure::Unsupported,
+            "none",
+        )
+        .unwrap();
+    let st = store
+        .sync_status(s)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.resource == Resource::PeriodTimes)
+        .unwrap();
+    assert_eq!(st.last_status.as_deref(), Some("ok"));
+    assert_eq!(st.row_count, Some(11));
+    // A real failure still overwrites the status.
+    store
+        .record_sync_failure(None, Resource::PeriodTimes, SyncFailure::PortalDown, "503")
+        .unwrap();
+    let st = store
+        .sync_status(s)
+        .unwrap()
+        .into_iter()
+        .find(|x| x.resource == Resource::PeriodTimes)
+        .unwrap();
+    assert_eq!(st.last_status.as_deref(), Some("portal_down"));
+}
+
+#[test]
 fn session_kinds_round_trip_and_are_wiped() {
     let (store, s) = setup();
     for kind in [

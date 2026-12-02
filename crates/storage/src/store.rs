@@ -205,12 +205,30 @@ impl Store {
         let conn = self.conn();
         let error: String = error.chars().take(500).collect();
         let sid = student.map(|s| s.0);
+        // "Unsupported" means no sync of its own exists, which says nothing about rows another
+        // sync already filled in (e.g. `period_times` comes from the timetable page). Never let
+        // it overwrite the state of a resource that has synced successfully.
+        let guard = if status == SyncFailure::Unsupported {
+            " AND last_success_at IS NULL"
+        } else {
+            ""
+        };
         let updated = conn.execute(
-            "UPDATE sync_state SET last_attempt_at = ?3, last_status = ?4, last_error = ?5
-             WHERE student_id IS ?1 AND resource = ?2",
+            &format!(
+                "UPDATE sync_state SET last_attempt_at = ?3, last_status = ?4, last_error = ?5
+                 WHERE student_id IS ?1 AND resource = ?2{guard}"
+            ),
             params![sid, resource.as_str(), now(), status.as_str(), error],
         )?;
-        if updated == 0 {
+        let exists = updated > 0
+            || conn
+                .query_row(
+                    "SELECT 1 FROM sync_state WHERE student_id IS ?1 AND resource = ?2",
+                    params![sid, resource.as_str()],
+                    |_| Ok(()),
+                )
+                .is_ok();
+        if !exists {
             conn.execute(
                 "INSERT INTO sync_state (student_id, resource, last_attempt_at, last_status, last_error)
                  VALUES (?1, ?2, ?3, ?4, ?5)",

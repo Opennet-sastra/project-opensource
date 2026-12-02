@@ -57,6 +57,13 @@ Host pin, read-only guard, pacing and expiry detection apply to both.
 * `Store::wipe()` deletes everything, and is what logout calls.
 * Credentials are stored as ciphertext only. Encryption goes through a `Vault` trait that the app supplies (Android Keystore, OS keyring).
 
+## Credential vault (`sastrakit-vault`)
+
+* `OsVault` implements `Vault` with envelope encryption: a random 32-byte data key seals each secret with AES-256-GCM (fresh 12-byte nonce, key alias bound as AAD). `Sealed.key_alias` is `sastrakit-v1:<service>:<account>`.
+* The data key lives in OS secure storage: `keyring` on Linux (Secret Service, keyutils fallback), Windows and macOS; on Android it is wrapped by a non-exportable `AndroidKeyStore` AES key and the wrapped blob is a file in a host-given directory.
+* Threat model: protects the SQLite file at rest (copy, backup, other apps). It does not defend against malware running as the same user (desktop) or a rooted device with the unlocked keystore. Losing the key (`forget()`, keyring wipe) makes stored credentials unreadable, so the app must treat a decrypt error as "ask the user to log in again".
+* Hosts enable it with the `os-vault` feature of `sastrakit` and pass `Arc<OsVault>` to `Sastrakit::open`.
+
 ## Manual verification
 
 * `cargo run -p swi-portal --example capture`: logs in and saves the raw HTML of every page to
