@@ -46,6 +46,12 @@ pub const DEFAULT_PARENT_RESOURCES: &[Resource] = &[
     Resource::SemesterResults,
     Resource::ExamSchedule,
     // ── end academics ──
+    // ── academics extras: resources 57, 61 (same layout on both portals) and 41 (the parent
+    //    portal's mentor id, picked by `client.kind()`); resource 40 is part of `Courses` ──
+    Resource::EndSemAssessment,
+    Resource::Arrears,
+    Resource::Mentor,
+    // ── end academics extras ──
 ];
 
 /// Settings for [`Sastrakit::open`].

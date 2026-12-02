@@ -156,6 +156,11 @@ impl Registry {
             .with_portal(crate::academics::SemesterResults)
             .with_portal(crate::academics::ExamSchedule)
             // ── end academics ──
+            // ── academics extras (resources 57, 61, 41/43; 40 is part of Courses) ──
+            .with_portal(crate::academics_extra::EndSemAssessment)
+            .with_portal(crate::academics_extra::Arrears)
+            .with_portal(crate::academics_extra::Mentor)
+            // ── end academics extras ──
             .with_public(crate::public::Announcements(site.clone()))
             .with_public(crate::public::Calendar(site))
     }

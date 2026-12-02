@@ -164,8 +164,8 @@ Output of the session: the module, the example wiring, rustdoc, and a filled ent
 | 1 | Auth and session | done (live verified) | | `swi-portal` auth; verified with a real account on 2026-11-29 |
 | 2 | Engine and helpers | done (offline-tested; capture not yet run live) | | `engine`, `parse`, `modules` (`Page`, `PageId` registry); parent portal via `PortalKind`; `capture` / `fetch --offline` examples. See 2026-12-01 log |
 | 3 | Student Profile | done (offline-verified on student + parent captures) | | `modules::profile`: `Home` (home.jsp "Your/Wards Info" panel → reg no, name, programme, semester) and `GeneralProfile` (resource 1: name, reg no, photo path, gauges; DOB/parent/gender never parsed). Synced (`Home` only) via new `Store::replace_profile`. See 2026-12-02 academics log |
-| 4 | Courses | done (offline-verified on student + parent captures) | | `modules::courses` (resource 4): every semester's courses + syllabus attachment link → `replace_courses` once per semester. Resource 40 "Courses (Current Semester)" not captured yet |
-| 5 | End Semester Assessment | not started | | sidebar resource 57; outside the captured 1..30 range |
+| 4 | Courses | done (offline-verified on student + parent captures) | | `modules::courses` (resource 4): every semester's courses + syllabus attachment link → `replace_courses` once per semester. Resource 40 "Courses (Current Semester)" (`modules::current_courses`: Table A courses + Table B faculty/GCR code) is merged into the current semester's rows (`enrollments.gcr_code`, `faculty.staff_code`, migration 0006). See 2026-12-02 academics extras log |
+| 5 | End Semester Assessment | done (offline-verified on student + parent captures) | | `modules::end_sem_assessment` (resource 57): one row per assessment, a course may have a conventional and a non-conventional row (both kept) → new `end_sem_assessments` table (migration 0006). See 2026-12-02 academics extras log |
 | 6 | Timetable | done (offline-verified on student + parent captures) | | `modules::timetable`: grid (day × period, `CODE-SECTION`), bell schedule (12-hour clock, normalised to 24h), course/faculty/venue table → `timetable_slots` + `period_times` |
 | 7 | Internal Marks | done (offline-verified on student + parent captures) | | `modules::internal_marks` (resource 22): CIA totals + components, raw text kept (`Absent` ≠ 0) → `internal_marks` (CIA total as component `CIA Mark`) |
 | 8 | Attendance | done (offline-verified on student + parent captures) | | `modules::attendance` (resource 7): course-wise + cumulative monthly; no overall row exists. Synced to `attendance_summary` + `attendance_monthly`. See 2026-12-01 attendance/hostel log |
@@ -473,7 +473,71 @@ impl over the student's own row, `None` keeps the stored value, `sync_state` boo
   marks page before any mark is entered.
 - Photo URL and syllabus links are parsed but not stored (no columns); the syllabus attachment id
   could feed the file downloader (`files.attachment_id`).
-- Resources 40, 57, 61 (current-semester courses, end-sem assessment, arrears) need a capture.
+- Resources 40, 57, 61 (current-semester courses, end-sem assessment, arrears) need a capture
+  (done: see the academics extras entry below).
+
+### 2026-12-02: Academics extras (phases 4 Table B, 5; resources 37, 40, 41/43, 57, 61; course log)
+
+Captured with the sidebar ids beyond 30 (round 2, both portals). All are plain GETs of the resource
+dispatcher, same layout on both portals unless noted. Offline `fetch --offline ... all` on both
+capture sets: `current_courses` Fresh (7 rows), `end_sem_assessment` Fresh (8 rows), `hall_ticket`
+Fresh, `course_log` Fresh (landing info), `arrears` Empty ("No Arrear(s) Found"); mentor: student
+portal `mentor_student` Fresh / `mentor_parent` Empty, parent portal `mentor_parent` Fresh /
+`mentor_student` LayoutChanged ("contact admin office" shell), as expected.
+
+**Pages and markers**
+- Resource 40 `COURSES (CURRENT SEMESTER)` (`PageId::CurrentCourses`,
+  `modules::current_courses`): two tables. A: `Code | Description | Sem. | Syllabus` (attachment
+  link, **no credit column**). B: caption `GCR Code`, `Code | Description | Faculty | GCR Code`;
+  faculty cell `<staff code> - <Surname, Initials>` (split by `tables::split_staff`), GCR cell
+  blank on the captures. B is joined to A by code and is optional. Marker `CURRENT SEMESTER`;
+  dispatcher `No Record(s) Found` → Empty.
+- Resource 57 `End Semester Assessment` (`PageId::EndSemAssessment`): `Sl.No. | Course Code |
+  Course Description | Assessment Type | Question Type | Description`. Lab courses have the three
+  assessment cells blank; a course can appear twice (`Conventional` + `Non-Conventional`). Natural
+  key `(code, assessment type)`.
+- Resource 37 `HALL TICKET INSTRUCTIONS` (`PageId::HallTicket`, `modules::hall_ticket`): **no exam
+  rows** (no per-subject date, venue or seat). It has a link to the public instructions page, an
+  acknowledgement checkbox and a disabled `Print Hall Ticket` button whose script opens
+  `academy/PrintReport.jsp` (enabled client-side by the checkbox). Parser only (instructions URL,
+  print path, acknowledgement flag); nothing stored, ExamSchedule unchanged (venue/seat still from
+  the hall plan, resource 27). `PrintReport.jsp` is not captured.
+- Resource 61 `Arrear Details` (`PageId::Arrears`): `Sl.No. | Semester | Code | Description |
+  Grade`. Empty state keeps the headers and adds a single-cell row `No Arrear(s) Found` (new
+  `empty_state::NO_ARREARS` + `has_message_row`). Only the empty state has been seen; rows are
+  parsed by the column headers.
+- `MENTOR DETAILS`: resource **41 on the parent portal**, **43 on the student portal**
+  (`PageId::MentorParent` / `MentorStudent`, `modules::mentor`; `mentor::fetch` picks by
+  `client.kind()`). Label/value rows `Name`, `Designation`, `School`; the student portal prefixes
+  the name with the staff code. The other id renders `No Record(s) Found` (41 on student) or the
+  "contact admin office" shell (43 on parent). No contact rows are shown; `Email`/`Phone` labels
+  would be read if added (faculty work contact only).
+- `academy/StudentCourseLogDetails.jsp` `COURSE LOG DETAILS` (`PageId::CourseLog`,
+  `modules::course_log`): a form (method post, never submitted) with a course autocomplete
+  `#txtCourseCode`. Data needs a selection: the page script loads
+  `academy/StudentCourseLogDetailsInner.jsp` by AJAX **GET** (`iden=1` course list,
+  `iden=2&courseId=..` log) keyed by an internal student id in the script. Parser returns
+  `needs_course_selection` + the inner path only; the inner pages are not captured.
+- Index card (resource 42 parent / 59 student): personal data (sex, date of birth, family). **Not
+  parsed or stored**, deliberately.
+
+**Facade (`sastrakit::academics_extra`)**: `EndSemAssessment`, `Arrears`, `Mentor` (new
+`Resource`s `end_sem_assessment`, `arrears` (emits change events), `mentor`), registered, added to
+`SYNC_PRIORITY` after the main pages and to `DEFAULT_PARENT_RESOURCES` (the parent portal serves
+57, 61 and 41). `academics::Courses` now fetches resource 4 **and** 40: resource 4 must succeed; a
+resource-40 failure other than session expiry is logged and ignored. Current courses missing from
+resource 4 are added to their semester. Reads: `Sastrakit::end_sem_assessments`, `arrears`,
+`mentor`; `CourseView.gcr_code`.
+
+**Storage (migration `0006_academics_extra.sql`, additive)**: `enrollments.gcr_code`,
+`faculty.staff_code` (+ partial index; faculty matched by code first, then by uncoded name),
+tables `end_sem_assessments`, `arrears` (unique per student/code/semester), `mentors` (one row per
+student). `CourseRow` gains `faculty_code` and `gcr_code`. Wipe order updated.
+
+**Open**
+- `academy/PrintReport.jsp` (printable hall ticket) and `StudentCourseLogDetailsInner.jsp` (course
+  list / log, AJAX GET) need captures before anything can be stored from them.
+- A populated arrears page and a non-blank GCR code have not been seen.
 
 ## 10. Open questions still to settle (owner phase in brackets)
 

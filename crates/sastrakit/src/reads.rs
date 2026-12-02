@@ -8,10 +8,11 @@
 use crate::{Error, Result, Sastrakit};
 use chrono::NaiveDate;
 use sastrakit_storage::{
-    AnnouncementView, AttendanceLogView, AttendanceMonthlyView, AttendanceView, CalendarEventView,
-    ChangeEvent, CourseView, CurriculumCourseView, ExamView, FeesView, GradeScaleEntry, GradeView,
-    HostelLogView, HostelView, InternalMarkView, MealView, PeriodTimeView, ProgramView, Resource,
-    SemesterResultView, Student, StudentId, SyncStatus, TimetableView,
+    AnnouncementView, ArrearRow, AttendanceLogView, AttendanceMonthlyView, AttendanceView,
+    CalendarEventView, ChangeEvent, CourseView, CurriculumCourseView, EndSemAssessmentRow,
+    ExamView, FeesView, GradeScaleEntry, GradeView, HostelLogView, HostelView, InternalMarkView,
+    MealView, MentorRow, PeriodTimeView, ProgramView, Resource, SemesterResultView, Student,
+    StudentId, SyncStatus, TimetableView,
 };
 
 /// Student-bound delegates: `fn name(&self) -> Result<T>` calling `Store::name(student)`.
@@ -43,6 +44,14 @@ macro_rules! public_reads {
 }
 
 student_reads! {
+    // ── academics extras ──
+    /// End-semester assessment pattern of the current courses.
+    end_sem_assessments -> Vec<EndSemAssessmentRow>;
+    /// Courses not yet cleared (empty when none).
+    arrears -> Vec<ArrearRow>;
+    /// The student's faculty mentor, if synced.
+    mentor -> Option<MentorRow>;
+    // ── end academics extras ──
     /// Course-wise attendance of the latest semester.
     attendance_summary -> Vec<AttendanceView>;
     /// Hour-wise attendance cells (date × period).

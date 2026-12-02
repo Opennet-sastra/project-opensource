@@ -44,6 +44,7 @@
 //! [`Registry::builtin`].
 
 mod academics;
+mod academics_extra;
 mod attendance;
 mod error;
 mod event;

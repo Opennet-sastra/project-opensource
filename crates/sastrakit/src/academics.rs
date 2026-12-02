@@ -4,7 +4,7 @@
 //! | Resource | Page(s) | Storage write |
 //! |---|---|---|
 //! | [`Profile`] | `usermanager/home.jsp` side panel | `replace_profile` |
-//! | [`Courses`] | resource 4 (all semesters) | `replace_courses`, once per semester |
+//! | [`Courses`] | resource 4 (all semesters) + 40 (current semester: faculty, GCR code) | `replace_courses`, once per semester |
 //! | [`Timetable`] | `academy/frmStudentTimetable.jsp` | `replace_timetable` (+ `replace_period_times`) |
 //! | [`InternalMarks`] | resource 22 | `replace_internal_marks` |
 //! | [`Grades`] | resource 28 | `replace_grades` |
@@ -27,6 +27,7 @@ use swi_core::{FetchResult, Session};
 use swi_portal::{
     modules::{
         courses::{self, Course},
+        current_courses::{self, CurrentCourse},
         exam_schedule::{self, HallPlanEntry, NominalRollEntry, ScheduledExam},
         grades::{self, Grades as GradesReport},
         internal_marks::{self, InternalMarks as MarksReport},
@@ -125,12 +126,22 @@ pub(crate) struct SemesterCourse {
     pub row: CourseRow,
 }
 
-/// Resource 4 → `replace_courses` per semester (the page lists every semester so far).
+/// Resource 4 (every course so far) plus resource 40 (current semester: faculty, GCR code).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CoursePages {
+    pub history: Vec<Course>,
+    pub current: Vec<CurrentCourse>,
+}
+
+/// Resources 4 + 40 → `replace_courses` per semester (resource 4 lists every semester so far;
+/// resource 40 adds faculty and GCR code to the current semester's courses, and any current
+/// course resource 4 does not list yet). Resource 4 must succeed; a resource-40 failure other
+/// than session expiry is logged and ignored (stored faculty links are kept).
 pub(crate) struct Courses;
 
 #[async_trait]
 impl PortalResource for Courses {
-    type Output = Vec<Course>;
+    type Output = CoursePages;
     type Rows = Vec<SemesterCourse>;
 
     fn resource(&self) -> Resource {
@@ -141,12 +152,35 @@ impl PortalResource for Courses {
         &self,
         client: &PortalClient,
         session: &Session,
-    ) -> swi_core::Result<FetchResult<Vec<Course>>> {
-        courses::fetch(client, session).await
+    ) -> swi_core::Result<FetchResult<CoursePages>> {
+        let history = match courses::fetch(client, session).await? {
+            FetchResult::Fresh(v) => v,
+            FetchResult::Empty => Vec::new(),
+            FetchResult::Failed { error, .. } => return Ok(FetchResult::failed(error)),
+        };
+        // ── academics extras: resource 40 ──
+        let current = match current_courses::fetch(client, session).await? {
+            FetchResult::Fresh(v) => v,
+            FetchResult::Empty => Vec::new(),
+            FetchResult::Failed {
+                error: e @ swi_core::Error::SessionExpired,
+                ..
+            } => return Ok(FetchResult::failed(e)),
+            FetchResult::Failed { error, .. } => {
+                log::warn!("current-semester courses ignored: {error}");
+                Vec::new()
+            }
+        };
+        Ok(if history.is_empty() && current.is_empty() {
+            FetchResult::Empty
+        } else {
+            FetchResult::Fresh(CoursePages { history, current })
+        })
     }
 
-    fn to_rows(&self, page: Vec<Course>) -> Vec<SemesterCourse> {
-        let mut rows: Vec<SemesterCourse> = page
+    fn to_rows(&self, pages: CoursePages) -> Vec<SemesterCourse> {
+        let mut rows: Vec<SemesterCourse> = pages
+            .history
             .into_iter()
             .filter_map(|c| {
                 Some(SemesterCourse {
@@ -160,6 +194,30 @@ impl PortalResource for Courses {
                 })
             })
             .collect();
+        // ── academics extras: merge resource 40 into its semester's rows ──
+        for c in pages.current {
+            let Some(semester) = c.semester.as_ref().and_then(|s| small(s.value)) else {
+                continue;
+            };
+            let at = rows
+                .iter()
+                .position(|r| r.semester == semester && r.row.course_code == c.code)
+                .unwrap_or_else(|| {
+                    rows.push(SemesterCourse {
+                        semester,
+                        row: CourseRow {
+                            course_code: c.code.clone(),
+                            course_title: c.title.clone(),
+                            ..CourseRow::default()
+                        },
+                    });
+                    rows.len() - 1
+                });
+            let row = &mut rows[at].row;
+            row.faculty_name = c.faculty_name;
+            row.faculty_code = c.faculty_code;
+            row.gcr_code = c.gcr_code;
+        }
         // A code listed twice in one semester would be a duplicate key: keep the first.
         let mut seen = HashSet::new();
         rows.retain(|r| seen.insert((r.semester, r.row.course_code.clone())));
@@ -616,12 +674,12 @@ fn exam_rows(pages: &ExamPages) -> Vec<ExamRow> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use chrono::{NaiveDate, NaiveTime};
     use swi_core::Raw;
 
-    fn store_with_student(semester: Option<u8>) -> (Store, StudentId) {
+    pub(crate) fn store_with_student(semester: Option<u8>) -> (Store, StudentId) {
         let store = Store::open_in_memory().unwrap();
         let id = store
             .upsert_student(&StudentRecord {
@@ -649,7 +707,7 @@ mod tests {
         assert_eq!(s.name.as_deref(), Some("Test Student"));
     }
 
-    fn course(code: &str, sem: u32) -> Course {
+    pub(crate) fn course(code: &str, sem: u32) -> Course {
         Course {
             code: code.into(),
             base_code: code.into(),
@@ -664,11 +722,14 @@ mod tests {
     #[test]
     fn courses_are_written_per_semester() {
         let (store, id) = store_with_student(Some(2));
-        let rows = Courses.to_rows(vec![
-            course("ABC101", 1),
-            course("ABC102", 1),
-            course("XYZ201", 2),
-        ]);
+        let rows = Courses.to_rows(CoursePages {
+            history: vec![
+                course("ABC101", 1),
+                course("ABC102", 1),
+                course("XYZ201", 2),
+            ],
+            current: Vec::new(),
+        });
         let set = Courses.write(&store, id, &rows, "h").unwrap();
         assert_eq!(set.inserted.len(), 3);
         // Current-semester courses are where the attendance/timetable writes look.
