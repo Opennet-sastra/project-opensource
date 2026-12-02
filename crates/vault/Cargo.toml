@@ -25,9 +25,12 @@ must_use_candidate = "allow"
 [dependencies]
 sastrakit-storage = { path = "../storage" }
 aes-gcm = "0.10"
-base64 = { workspace = true }
 thiserror = "2"
 zeroize = "1"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+# Desktop stores the data key as base64 text in the keyring.
+base64 = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Secret Service when a daemon is running, kernel keyutils otherwise (WSL/headless).
