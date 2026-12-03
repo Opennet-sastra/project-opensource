@@ -1,7 +1,6 @@
 //! Log in, run a full sync, print every event, then print the stored data as JSON.
 //!
 //! ```text
-//! ORT_DYLIB_PATH=/path/to/libonnxruntime.so \
 //! SWI_REG_NO=... SWI_PASSWORD=... cargo run -p sastrakit --example sync
 //! ```
 //!
@@ -10,7 +9,6 @@
 //! | `SWI_REG_NO`, `SWI_PASSWORD` | student-portal login. Without them, an account already stored in the data dir is reused (silent re-login with its stored password). |
 //! | `SWI_DOB` | optional parent-portal fallback secret: `DDMMYYYY` or `YYYY-MM-DD` |
 //! | `SASTRAKIT_DATA_DIR` | database directory (default: `<tmp>/sastrakit-example`) |
-//! | `ORT_DYLIB_PATH` | ONNX Runtime for the OCR captcha solver; otherwise the captcha is typed on stdin |
 //! | `SWI_CAPTCHA=manual` | always type the captcha |
 //! | `SASTRAKIT_LOGOUT=1` | log out (wipe the data dir's database) at the end |
 //!
@@ -23,14 +21,7 @@ use sastrakit::{
     Vault, VaultError,
 };
 use serde_json::json;
-use std::{
-    io::Write as _,
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
-};
+use std::{io::Write as _, path::PathBuf, sync::Arc};
 
 /// INSECURE, EXAMPLE ONLY: stores the "ciphertext" as the plaintext XOR 0x5A. This only keeps
 /// the password from showing up in `strings`; it is not encryption.
@@ -50,12 +41,12 @@ impl Vault for PlainVault {
     }
 }
 
-/// OCR first (ONNX Runtime via `ORT_DYLIB_PATH`); if unavailable or `SWI_CAPTCHA=manual`, the
+/// OCR first; if it gives no answer or `SWI_CAPTCHA=manual`, the
 /// PNG is saved to the data dir and the answer is read from stdin. Same approach as the
 /// swi-portal examples. The answer is never printed.
 struct HybridSolver {
     scratch_dir: PathBuf,
-    ocr_broken: AtomicBool,
+    manual: bool,
 }
 
 impl HybridSolver {
@@ -63,30 +54,17 @@ impl HybridSolver {
         let manual = std::env::var("SWI_CAPTCHA").is_ok_and(|v| v.eq_ignore_ascii_case("manual"));
         Self {
             scratch_dir,
-            ocr_broken: AtomicBool::new(manual),
+            manual,
         }
     }
 
     fn try_ocr(&self, bytes: &[u8]) -> Option<String> {
-        if self.ocr_broken.load(Ordering::Relaxed) {
+        if self.manual {
             return None;
         }
-        // `ort` (load-dynamic) panics when the runtime library is missing; contain that.
-        let previous = std::panic::take_hook();
-        std::panic::set_hook(Box::new(|_| {}));
-        let outcome = std::panic::catch_unwind(|| captcha::solve_captcha_bytes(bytes));
-        std::panic::set_hook(previous);
-        match outcome {
-            Ok(Ok(text)) if !text.trim().is_empty() => Some(text),
-            Ok(_) => None,
-            Err(_) => {
-                eprintln!(
-                    "ocr: ONNX Runtime could not be loaded (set ORT_DYLIB_PATH); typing instead"
-                );
-                self.ocr_broken.store(true, Ordering::Relaxed);
-                None
-            }
-        }
+        captcha::solve_captcha_bytes(bytes)
+            .ok()
+            .filter(|text| !text.trim().is_empty())
     }
 
     fn ask(&self, bytes: &[u8]) -> Result<String, PortalError> {

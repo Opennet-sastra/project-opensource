@@ -264,10 +264,10 @@ session; selectors must come from captures).
 resolve there).
 
 **Manual verification tools**
-- `capture`: env `SWI_PORTAL`, `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`, `ORT_DYLIB_PATH`; writes raw HTML plus
+- `capture`: env `SWI_PORTAL`, `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`; writes raw HTML plus
   `index.tsv` (path, status, state, bytes, file) to `$SASTRAKIT_CAPTURE_DIR` (default
   `~/.sastrakit-captures/<portal>/`, mode 0700). Prints path / status / bytes / state / title + table + form counts;
-  never bodies or secrets. OCR via ONNX Runtime (`ORT_DYLIB_PATH`); if it cannot load, the captcha PNG is saved in
+  never bodies or secrets. On-device OCR; if it gives no answer, the captcha PNG is saved in
   the capture dir and the answer is read from stdin (`SWI_CAPTCHA=manual` forces this).
 - `fetch -- --offline <dir> [page|all|list]`: parses captured files through the same validation; primary path for
   page development. `fetch -- [page|all]` logs in only if a requested page has a parser.

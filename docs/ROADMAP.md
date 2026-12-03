@@ -57,9 +57,8 @@ Open work is broken into assignable tasks in [`tasks/`](tasks/README.md).
 - [ ] Add a headless example (`examples/cli.rs`) that logs in and prints data
 
 ### Captcha
-- [ ] Decide how ONNX Runtime ships. `ort` uses `load-dynamic`, so the runtime
-      library must be present on the device at run time. Either bundle it per
-      platform or evaluate a pure-Rust runtime such as `tract`.
+- [x] Decide how ONNX Runtime ships: it doesn't. The model runs on `tract`
+      (pure Rust), compiled into the app; see `tools/slim_captcha_model.py`.
 - [ ] Add a captcha accuracy test with a few sample images in `fixtures/`
 
 ### Storage
