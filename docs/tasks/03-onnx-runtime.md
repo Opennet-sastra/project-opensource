@@ -1,5 +1,10 @@
 # 03 · Ship ONNX Runtime for apps
 
+> **Done, differently.** ONNX Runtime is gone: `crates/captcha` runs a slimmed,
+> standard-ONNX copy of the model (`models/captcha-slim.onnx`, made by
+> `tools/slim_captcha_model.py`) on `tract`, a pure-Rust runtime compiled into
+> the app. Nothing to ship per platform. Kept below for the history.
+
 **Owner:** _unassigned_ · **Area:** `crates/captcha`
 
 ## Problem

@@ -3,16 +3,13 @@
 //!
 //! ```text
 //! # student portal
-//! ORT_DYLIB_PATH=/path/to/libonnxruntime.so \
 //! SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example capture
 //!
 //! # parent portal (password = date of birth)
-//! ORT_DYLIB_PATH=/path/to/libonnxruntime.so \
 //! SWI_PORTAL=parent SWI_REG_NO=... SWI_DOB=DDMMYYYY cargo run -p swi-portal --example capture
 //! ```
 //!
-//! * The captcha is solved by the on-device OCR (ONNX Runtime loaded from `ORT_DYLIB_PATH`).
-//!   If the runtime is missing, the captcha PNG is saved into the capture directory and the
+//! * The captcha is solved by the on-device OCR. If it gives no answer, the captcha PNG is saved into the capture directory and the
 //!   answer is read from stdin. `SWI_CAPTCHA=manual` forces manual entry.
 //! * Files go to `$SASTRAKIT_CAPTURE_DIR`, default `~/.sastrakit-captures/<portal>/` (created
 //!   owner-only). Captures contain personal data: keep them out of the repository.

@@ -8,10 +8,9 @@
 //! ```
 //!
 //! **Live:** log in and fetch through the engine (same env as `capture`: `SWI_PORTAL`,
-//! `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`, `ORT_DYLIB_PATH`, `SWI_CAPTCHA=manual`).
+//! `SWI_REG_NO`, `SWI_PASSWORD` / `SWI_DOB`, `SWI_CAPTCHA=manual`).
 //!
 //! ```text
-//! ORT_DYLIB_PATH=/path/to/libonnxruntime.so \
 //! SWI_REG_NO=... SWI_PASSWORD=... cargo run -p swi-portal --example fetch -- [page|all]
 //! ```
 //!
